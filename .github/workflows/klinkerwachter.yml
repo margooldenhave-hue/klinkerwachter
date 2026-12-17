@@ -2,7 +2,7 @@ name: Klinkerwachter
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "7,37 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 jobs:
   kijk:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
 
@@ -24,11 +24,13 @@ jobs:
           python-version: "3.12"
 
       - name: Marktplaats controleren
+        timeout-minutes: 57
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          RONDES: "3"
-          PAUZE_SECONDEN: "180"
+          TELEGRAM_CHAT_ID_TENDERNED: ${{ secrets.TELEGRAM_CHAT_ID_TENDERNED }}
+          LOOP_MINUTEN: "50"
+          PAUZE_SECONDEN: "120"
         run: python klinkerwachter.py
 
       - name: Geziene advertenties opslaan
