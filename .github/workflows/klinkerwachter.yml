@@ -1,0 +1,40 @@
+name: Klinkerwachter
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: klinkerwachter
+  cancel-in-progress: false
+
+jobs:
+  kijk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Marktplaats controleren
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RONDES: "3"
+          PAUZE_SECONDEN: "180"
+        run: python klinkerwachter.py
+
+      - name: Geziene advertenties opslaan
+        if: always()
+        run: |
+          git config user.name "klinkerwachter"
+          git config user.email "klinkerwachter@users.noreply.github.com"
+          git add status.json
+          git diff --cached --quiet || (git commit -m "status bijgewerkt" && git pull --rebase -X theirs && git push)
