@@ -347,6 +347,8 @@ def tenderned_controle(cfg, status, droogtest):
     tcfg = cfg.get("tenderned") or {}
     if not tcfg.get("aan"):
         return
+    if not droogtest and not os.environ.get("TELEGRAM_CHAT_ID_TENDERNED", "").strip():
+        return  # alleen naar de aparte groep, nooit naar de gewone klinkergroep
     laatst = status.get("tenderned_laatst", 0)
     if nu_ts() - laatst < tcfg.get("elke_minuten", 60) * 60:
         return
@@ -426,6 +428,8 @@ def bekendmakingen_controle(cfg, status, droogtest):
     bcfg = cfg.get("bekendmakingen") or {}
     if not bcfg.get("aan"):
         return
+    if not droogtest and not os.environ.get("TELEGRAM_CHAT_ID_TENDERNED", "").strip():
+        return  # alleen naar de aparte groep, nooit naar de gewone klinkergroep
     if nu_ts() - status.get("bekendmakingen_laatst", 0) < bcfg.get("elke_minuten", 60) * 60:
         return
     gezien = status.setdefault("bekendmakingen", {})
