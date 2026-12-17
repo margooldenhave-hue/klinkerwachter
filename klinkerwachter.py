@@ -12,7 +12,7 @@ Werking per controle:
 
 Omgevingsvariabelen:
   TELEGRAM_TOKEN, TELEGRAM_CHAT_ID  - verplicht om berichten te versturen
-  RONDES (standaard 1), PAUZE_SECONDEN (standaard 180) - aantal controles per keer draaien
+  LOOP_MINUTEN (standaard 0 = eenmalig), PAUZE_SECONDEN (standaard 120) - hoe lang en hoe vaak kijken
   DROOGTEST=1 - niets versturen, alleen tonen wat er verstuurd zou worden
 """
 
@@ -39,7 +39,7 @@ HEADERS = {
     "Accept-Language": "nl-NL,nl;q=0.9",
 }
 PAGINA_GROOTTE = 30          # Marktplaats geeft maximaal 30 per pagina
-PAGINAS_NORMAAL = 2          # 60 nieuwste per zoekwoord per controle
+PAGINAS_NORMAAL = 5          # max. 150 per zoekwoord; stopt eerder zodra we bij zijn
 PAGINAS_EERSTE_KEER = 8      # bij de eerste keer meer ophalen om handelaren te leren kennen
 VERKOPER_GEHEUGEN_DAGEN = 90
 GEZIEN_GEHEUGEN_DAGEN = 30
@@ -84,9 +84,25 @@ def ruim_status_op(status):
 
 # ---------------------------------------------------------------- Marktplaats
 
-def haal_pagina(zoekwoord, offset, cfg):
-    params = [
-        ("query", zoekwoord),
+def sites(cfg):
+    """Marktplaats en eventueel 2dehands.be (zelfde systeem)."""
+    lijst = [{"naam": "Marktplaats", "basis": "https://www.marktplaats.nl", "prefix": "",
+              "zoekwoorden": cfg["zoekwoorden"]}]
+    be = cfg.get("2dehands") or {}
+    if be.get("aan"):
+        lijst.append({"naam": "2dehands.be", "basis": "https://www.2dehands.be", "prefix": "be:",
+                      "zoekwoorden": be.get("zoekwoorden", [])})
+    return lijst
+
+
+def haal_pagina(zoekwoord, offset, cfg, basis="https://www.marktplaats.nl"):
+    params = []
+    if zoekwoord:
+        params.append(("query", zoekwoord))
+    else:  # hele categorie Tegels en Klinkers
+        params += [("l1CategoryId", str(cfg.get("categorie_tuin_en_terras_id", 1847))),
+                   ("l2CategoryIds[]", str(cfg.get("categorie_tegels_en_klinkers_id", 280)))]
+    params += [
         ("limit", str(PAGINA_GROOTTE)),
         ("offset", str(offset)),
         ("searchInTitleAndDescription", "true"),
@@ -94,34 +110,43 @@ def haal_pagina(zoekwoord, offset, cfg):
         ("sortOrder", "DECREASING"),
         ("viewOptions", "list-view"),
     ]
-    if not cfg.get("zoek_ook_buiten_tuin_en_terras", True):
+    if zoekwoord and not cfg.get("zoek_ook_buiten_tuin_en_terras", True):
         params.append(("l1CategoryId", str(cfg.get("categorie_tuin_en_terras_id", 1847))))
-    url = ZOEK_URL + "?" + urllib.parse.urlencode(params)
+    url = basis + "/lrp/api/search?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers=HEADERS)
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
-def haal_advertenties(cfg, paginas):
-    """Geeft een dict itemId -> advertentie, voor alle zoekwoorden samen."""
+def haal_advertenties(cfg, site, paginas, gezien=None):
+    """Geeft een dict sleutel -> advertentie, voor alle zoekwoorden van een site samen.
+    Betaalde Dagtoppers staan altijd bovenaan; daarom bladeren we door tot we een gewone
+    advertentie tegenkomen die we al kenden (dan zijn we bij), met een maximum aantal pagina's."""
     alle = {}
     fouten = 0
-    for woord in cfg["zoekwoorden"]:
-        for p in range(paginas):
+    for woord in site["zoekopdrachten"]:
+        for p in range(paginas if woord else max(paginas, 10)):
             try:
-                data = haal_pagina(woord, p * PAGINA_GROOTTE, cfg)
+                data = haal_pagina(woord, p * PAGINA_GROOTTE, cfg, site["basis"])
             except Exception as e:  # netwerk- of blokkadefout
-                log(f"Fout bij ophalen '{woord}' pagina {p + 1}: {e}")
+                log(f"Fout bij ophalen {site['naam']} '{woord or 'categorie'}' pagina {p + 1}: {e}")
                 fouten += 1
                 break
             lijst = data.get("listings") or []
+            bij = False
             for adv in lijst:
                 if adv.get("itemId"):
-                    alle[adv["itemId"]] = adv
-            if len(lijst) < PAGINA_GROOTTE:
+                    adv["_site"] = site["naam"]
+                    adv["_basis"] = site["basis"]
+                    adv["_prefix"] = site["prefix"]
+                    sleutel = site["prefix"] + adv["itemId"]
+                    alle[sleutel] = adv
+                    if gezien is not None and sleutel in gezien and adv.get("priorityProduct", "NONE") == "NONE":
+                        bij = True
+            if len(lijst) < PAGINA_GROOTTE or bij:
                 break
-            time.sleep(random.uniform(1.0, 2.5))  # rustig aan doen
-        time.sleep(random.uniform(1.0, 2.5))
+            time.sleep(random.uniform(1.0, 2.0))  # rustig aan doen
+        time.sleep(random.uniform(1.0, 2.0))
     return alle, fouten
 
 
@@ -133,13 +158,14 @@ def tekst(adv):
 
 def verkoper(adv):
     s = adv.get("sellerInformation") or {}
-    return str(s.get("sellerId", "")), (s.get("sellerName") or "").strip()
+    sid = str(s.get("sellerId", ""))
+    return (adv.get("_prefix", "") + sid if sid else ""), (s.get("sellerName") or "").strip()
 
 
 def is_handelaar(adv, cfg, status):
     sid, naam = verkoper(adv)
     naam_l = naam.lower()
-    if sid and int(sid) in set(cfg.get("handelaren_verkopersnummers", [])):
+    if sid and not adv.get("_prefix") and sid.isdigit() and int(sid) in set(cfg.get("handelaren_verkopersnummers", [])):
         return "op handelarenlijst"
     if naam_l in {n.lower() for n in cfg.get("handelaren_namen", [])}:
         return "op handelarenlijst"
@@ -155,11 +181,45 @@ def is_handelaar(adv, cfg, status):
 def is_relevant(adv, cfg):
     t = tekst(adv)
     titel = (adv.get("title") or "").lower()
-    if not any(w.lower() in t for w in cfg["moet_een_van_deze_woorden_bevatten"]):
-        return "geen klinkerwoord"
+    in_categorie = adv.get("categoryId") == cfg.get("categorie_tegels_en_klinkers_id", 280)
+    if not in_categorie and not any(w.lower() in t for w in cfg["moet_een_van_deze_woorden_bevatten"]):
+        return "geen klinkerwoord (andere categorie)"
     for w in cfg["sla_over_als_titel_bevat"]:
         if w.lower() in titel:
             return f"titel bevat '{w}'"
+    klinker_in_titel = any(w.lower() in titel for w in cfg.get("klinkerwoorden_in_titel", []))
+    if not klinker_in_titel:
+        for w in cfg.get("sla_over_tenzij_klinker_in_titel", []):
+            if w.lower() in titel:
+                return f"titel bevat '{w}' (zonder klinkerwoord)"
+    return None
+
+
+M2_PATROON = None
+
+
+def te_klein(adv, cfg):
+    """Overslaan als de partij kleiner is dan 'minimaal_m2'.
+    Kijkt naar het kenmerk Totaaloppervlakte en naar m2-getallen in titel/omschrijving."""
+    import re
+    global M2_PATROON
+    minimaal = cfg.get("minimaal_m2", 0)
+    if not minimaal:
+        return None
+    kenmerken = " ".join(str(a.get("value", "")) for a in
+                         (adv.get("attributes") or []) + (adv.get("extendedAttributes") or [])).lower()
+    if "minder dan 5 m" in kenmerken:
+        return "minder dan 5 m² (kenmerk)"
+    if M2_PATROON is None:
+        M2_PATROON = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:m2|m²|m\^2|vierkante\s*meter|vierkantemeter|m\s*2\b)")
+    getallen = []
+    for g in M2_PATROON.findall(tekst(adv)):
+        try:
+            getallen.append(float(g.replace(".", "").replace(",", ".")) if g.count(".") and len(g.split(".")[-1]) == 3 else float(g.replace(",", ".")))
+        except ValueError:
+            pass
+    if getallen and max(getallen) < minimaal:
+        return f"maar {max(getallen):g} m²"
     return None
 
 
@@ -193,9 +253,10 @@ def bericht(adv):
     omschr = (adv.get("description") or "").strip().replace("\n", " ")
     if len(omschr) > 220:
         omschr = omschr[:220].rsplit(" ", 1)[0] + "…"
-    link = BASIS_URL + adv.get("vipUrl", "")
+    link = adv.get("_basis", BASIS_URL) + adv.get("vipUrl", "")
+    vlag = "🇧🇪 <b>2dehands.be</b>\n" if adv.get("_site") == "2dehands.be" else ""
     regels = [
-        f"🧱 <b>{html.escape(adv.get('title', ''))}</b>",
+        f"{vlag}🧱 <b>{html.escape(adv.get('title', ''))}</b>",
         f"💶 {html.escape(prijs_tekst(adv))}   📍 {html.escape(plaats)}   👤 {html.escape(naam)}",
     ]
     if attrs:
@@ -206,9 +267,9 @@ def bericht(adv):
     return "\n".join(regels)
 
 
-def stuur_telegram(tekst_html):
+def stuur_telegram(tekst_html, chat=None):
     token = os.environ.get("TELEGRAM_TOKEN", "").strip()
-    chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    chat = (chat or os.environ.get("TELEGRAM_CHAT_ID", "")).strip()
     if not token or not chat:
         raise RuntimeError("TELEGRAM_TOKEN of TELEGRAM_CHAT_ID ontbreekt")
     data = urllib.parse.urlencode({
@@ -224,37 +285,231 @@ def stuur_telegram(tekst_html):
         raise RuntimeError(f"Telegram-fout: {antwoord}")
 
 
+# ---------------------------------------------------------------- TenderNed
+
+TENDERNED_URL = "https://www.tenderned.nl/papi/tenderned-rs-tns/v2/publicaties"
+
+
+def haal_tenders(paginas=2, grootte=100):
+    alle = []
+    for p in range(paginas):
+        url = f"{TENDERNED_URL}?page={p}&size={grootte}"
+        req = urllib.request.Request(url, headers={**HEADERS, "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        inhoud = data.get("content") or []
+        alle.extend(inhoud)
+        if data.get("last") or not inhoud:
+            break
+        time.sleep(1.5)
+    return alle
+
+
+def tender_past(t, tcfg):
+    opdrachtgever = (t.get("opdrachtgeverNaam") or "").lower()
+    tekst_t = f"{t.get('aanbestedingNaam', '')} {t.get('opdrachtBeschrijving', '')}".lower()
+    if not any(o.lower() in opdrachtgever for o in tcfg.get("opdrachtgevers", [])):
+        return False
+    if not any(w.lower() in tekst_t for w in tcfg.get("woorden", [])):
+        return False
+    try:
+        datum = datetime.strptime(t.get("publicatieDatum", "")[:10], "%Y-%m-%d")
+        if datetime.now() - datum > timedelta(days=tcfg.get("max_dagen_oud", 30)):
+            return False
+    except ValueError:
+        pass
+    return True
+
+
+def tender_bericht(t):
+    def oms(veld):
+        v = t.get(veld)
+        return v.get("omschrijving", "") if isinstance(v, dict) else (v or "")
+    sluit = (t.get("sluitingsDatum") or "")[:16].replace("T", " ")
+    beschr = (t.get("opdrachtBeschrijving") or "").strip().replace("\n", " ")
+    if len(beschr) > 300:
+        beschr = beschr[:300].rsplit(" ", 1)[0] + "…"
+    link = (t.get("link") or {}).get("href") or f"https://www.tenderned.nl/aankondigingen/overzicht/{t.get('publicatieId')}"
+    regels = [
+        "📋 <b>Via TenderNed</b>",
+        f"<b>{html.escape(t.get('aanbestedingNaam', ''))}</b>",
+        f"🏛 {html.escape(t.get('opdrachtgeverNaam', ''))}",
+        f"📄 {html.escape(oms('typePublicatie'))} · {html.escape(oms('typeOpdracht'))}",
+        f"📅 Gepubliceerd {html.escape(t.get('publicatieDatum', ''))}" + (f" · sluit {html.escape(sluit)}" if sluit else ""),
+    ]
+    if beschr:
+        regels.append(html.escape(beschr))
+    regels.append(f'<a href="{html.escape(link)}">👉 Open op TenderNed</a>')
+    return "\n".join(regels)
+
+
+def tenderned_controle(cfg, status, droogtest):
+    tcfg = cfg.get("tenderned") or {}
+    if not tcfg.get("aan"):
+        return
+    laatst = status.get("tenderned_laatst", 0)
+    if nu_ts() - laatst < tcfg.get("elke_minuten", 60) * 60:
+        return
+    try:
+        tenders = haal_tenders()
+    except Exception as e:
+        log(f"TenderNed ophalen mislukt: {e}")
+        return
+    status["tenderned_laatst"] = nu_ts()
+    gezien = status.setdefault("tenders", {})
+    chat = os.environ.get("TELEGRAM_CHAT_ID_TENDERNED", "").strip() or None
+    gemeld = 0
+    for t in tenders:
+        tid = str(t.get("publicatieId", ""))
+        if not tid or tid in gezien:
+            continue
+        gezien[tid] = nu_ts()
+        if not tender_past(t, tcfg):
+            continue
+        log(f"  TENDERNED: {t.get('aanbestedingNaam')} – {t.get('opdrachtgeverNaam')}")
+        if droogtest:
+            print(tender_bericht(t), "\n")
+            continue
+        try:
+            stuur_telegram(tender_bericht(t), chat)
+            gemeld += 1
+            time.sleep(1)
+        except Exception as e:
+            log(f"  Versturen mislukt: {e}")
+            del gezien[tid]
+    grens = nu_ts() - 120 * 86400
+    status["tenders"] = {k: v for k, v in gezien.items() if v >= grens}
+    log(f"TenderNed: {len(tenders)} bekeken, {gemeld} gemeld.")
+
+
+# ---------------------------------------------------------------- officielebekendmakingen.nl
+
+SRU_URL = "https://repository.overheid.nl/sru"
+NS = {"sru": "http://docs.oasis-open.org/ns/search-ws/sruResponse",
+      "dcterms": "http://purl.org/dc/terms/", "gzd": "http://standaarden.overheid.nl/sru"}
+
+
+def haal_bekendmakingen(gemeente, sinds):
+    import xml.etree.ElementTree as ET
+    query = (f'c.product-area==officielepublicaties AND dt.creator="{gemeente}" '
+             f'AND dt.modified>={sinds} sortBy dt.modified /sort.descending')
+    url = SRU_URL + "?" + urllib.parse.urlencode({"query": query, "maximumRecords": "200"})
+    req = urllib.request.Request(url, headers={**HEADERS, "Accept": "application/xml"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        root = ET.fromstring(r.read())
+    uit = []
+    for rec in root.iter("{http://docs.oasis-open.org/ns/search-ws/sruResponse}record"):
+        def g(tag):
+            el = rec.find(".//" + tag, NS)
+            return (el.text or "").strip() if el is not None and el.text else ""
+        uit.append({
+            "id": g("dcterms:identifier"),
+            "titel": g("dcterms:title"),
+            "maker": g("dcterms:creator"),
+            "type": g("dcterms:type"),
+            "datum": g("dcterms:modified") or g("dcterms:available"),
+            "url": g("gzd:preferredUrl") or g("gzd:prefferedUrl"),
+        })
+    return uit
+
+
+def bekendmaking_bericht(b):
+    return "\n".join([
+        "🏛 <b>Via officielebekendmakingen.nl</b>",
+        f"<b>{html.escape(b['titel'])}</b>",
+        f"📍 Gemeente {html.escape(b['maker'])} · {html.escape(b['type'])} · {html.escape(b['datum'])}",
+        f'<a href="{html.escape(b["url"])}">👉 Open bekendmaking</a>',
+    ])
+
+
+def bekendmakingen_controle(cfg, status, droogtest):
+    bcfg = cfg.get("bekendmakingen") or {}
+    if not bcfg.get("aan"):
+        return
+    if nu_ts() - status.get("bekendmakingen_laatst", 0) < bcfg.get("elke_minuten", 60) * 60:
+        return
+    gezien = status.setdefault("bekendmakingen", {})
+    sinds = (datetime.now() - timedelta(days=bcfg.get("terugkijken_dagen", 3))).strftime("%Y-%m-%d")
+    woorden = [w.lower() for w in bcfg.get("woorden", [])]
+    chat = os.environ.get("TELEGRAM_CHAT_ID_TENDERNED", "").strip() or None
+    gemeld = fouten = 0
+    for gemeente in bcfg.get("gemeenten", []):
+        try:
+            lijst = haal_bekendmakingen(gemeente, sinds)
+        except Exception as e:
+            log(f"Bekendmakingen {gemeente} mislukt: {e}")
+            fouten += 1
+            continue
+        for b in lijst:
+            if not b["id"] or b["id"] in gezien:
+                continue
+            gezien[b["id"]] = nu_ts()
+            if not any(w in b["titel"].lower() for w in woorden):
+                continue
+            log(f"  BEKENDMAKING: {b['titel']}")
+            if droogtest:
+                print(bekendmaking_bericht(b), "\n")
+                continue
+            try:
+                stuur_telegram(bekendmaking_bericht(b), chat)
+                gemeld += 1
+                time.sleep(1)
+            except Exception as e:
+                log(f"  Versturen mislukt: {e}")
+                del gezien[b["id"]]
+        time.sleep(1)
+    if fouten < len(bcfg.get("gemeenten", [])):
+        status["bekendmakingen_laatst"] = nu_ts()
+    grens = nu_ts() - 30 * 86400
+    status["bekendmakingen"] = {k: v for k, v in gezien.items() if v >= grens}
+    log(f"Bekendmakingen: {gemeld} gemeld.")
+
+
 # ---------------------------------------------------------------- hoofdlus
 
-def controle(cfg, status, droogtest):
-    eerste_keer = not status["gezien"]
-    advs, fouten = haal_advertenties(cfg, PAGINAS_EERSTE_KEER if eerste_keer else PAGINAS_NORMAAL)
+def controle(cfg, status, droogtest, ronde=1):
+    """Elke ronde: de hele categorie Tegels en Klinkers (nieuwste eerst).
+    Elke 'zoekwoorden_elke_n_rondes' rondes ook de zoekwoorden over heel de site,
+    voor advertenties die in een andere categorie zijn geplaatst."""
+    totaal_fouten = 0
+    n = max(1, int(cfg.get("zoekwoorden_elke_n_rondes", 5)))
+    for site in sites(cfg):
+        site["zoekopdrachten"] = [None] + (site["zoekwoorden"] if (ronde - 1) % n == 0 else [])
+        totaal_fouten += controle_site(cfg, site, status, droogtest)
+    return totaal_fouten
+
+
+def controle_site(cfg, site, status, droogtest):
+    geleerd = status.setdefault("sites_geleerd", [])
+    sleutel_geleerd = site["naam"] + "|categorie"   # na overstap op hele categorie opnieuw leren
+    eerste_keer = sleutel_geleerd not in geleerd
+    advs, fouten = haal_advertenties(cfg, site, PAGINAS_EERSTE_KEER if eerste_keer else PAGINAS_NORMAAL,
+                                   None if eerste_keer else status["gezien"])
     if not advs:
-        log(f"Geen advertenties opgehaald ({fouten} fouten).")
+        log(f"{site['naam']}: geen advertenties opgehaald ({fouten} fouten).")
         return fouten
 
     # 1. verkopers bijwerken (voor het tellen van advertenties per verkoper)
-    for iid, adv in advs.items():
+    for sleutel, adv in advs.items():
         sid, _ = verkoper(adv)
         # alleen advertenties in de categorie Tegels en Klinkers tellen mee
         if sid and adv.get("categoryId") == cfg.get("categorie_tegels_en_klinkers_id", 280):
-            status["verkopers"].setdefault(sid, {})[iid] = status["verkopers"].get(sid, {}).get(iid, nu_ts())
+            status["verkopers"].setdefault(sid, {})[sleutel] = status["verkopers"].get(sid, {}).get(sleutel, nu_ts())
 
     # 2. nieuwe advertenties beoordelen
-    nieuw = [a for i, a in advs.items() if i not in status["gezien"]]
+    nieuw = [(k, a) for k, a in advs.items() if k not in status["gezien"]]
     verstuurd = 0
-    for adv in nieuw:
-        iid = adv["itemId"]
-        status["gezien"][iid] = nu_ts()
+    for sleutel, adv in nieuw:
+        status["gezien"][sleutel] = nu_ts()
         if eerste_keer:
             continue  # eerste keer: alleen leren, niet melden
-        reden = is_relevant(adv, cfg) or is_handelaar(adv, cfg, status)
+        reden = is_relevant(adv, cfg) or te_klein(adv, cfg) or is_handelaar(adv, cfg, status)
         if not reden and not is_recent(adv):
             reden = f"niet nieuw ({adv.get('date')})"
         if reden:
             log(f"  overgeslagen ({reden}): {adv.get('title')} – {verkoper(adv)[1]}")
             continue
-        log(f"  MELDING: {adv.get('title')} – {verkoper(adv)[1]}")
+        log(f"  MELDING {site['naam']}: {adv.get('title')} – {verkoper(adv)[1]}")
         if droogtest:
             print(bericht(adv), "\n")
         else:
@@ -264,16 +519,17 @@ def controle(cfg, status, droogtest):
                 time.sleep(1)
             except Exception as e:
                 log(f"  Versturen mislukt: {e}")
-                del status["gezien"][iid]  # volgende keer opnieuw proberen
+                del status["gezien"][sleutel]  # volgende keer opnieuw proberen
     if eerste_keer:
-        log(f"Eerste keer: {len(advs)} advertenties en {len(status['verkopers'])} verkopers geleerd, nog geen meldingen.")
+        geleerd.append(sleutel_geleerd)
+        log(f"{site['naam']} eerste keer: {len(advs)} advertenties geleerd, nog geen meldingen.")
         if not droogtest and os.environ.get("TELEGRAM_TOKEN"):
             try:
-                stuur_telegram("✅ Klinkerwachter is gestart. Vanaf nu krijg je hier nieuwe klinker-advertenties van particulieren.")
+                stuur_telegram(f"✅ Klinkerwachter kijkt nu de hele categorie Tegels en Klinkers door op {site['naam']}.")
             except Exception as e:
                 log(f"Startbericht mislukt: {e}")
     else:
-        log(f"{len(advs)} opgehaald, {len(nieuw)} nieuw, {verstuurd} gemeld.")
+        log(f"{site['naam']}: {len(advs)} opgehaald, {len(nieuw)} nieuw, {verstuurd} gemeld.")
     return fouten
 
 
@@ -283,19 +539,26 @@ def main():
         sys.exit("config.json niet gevonden")
     status = laad_json(STATUS_PAD, {"gezien": {}, "verkopers": {}})
     droogtest = os.environ.get("DROOGTEST") == "1"
-    rondes = int(os.environ.get("RONDES", "1"))
-    pauze = int(os.environ.get("PAUZE_SECONDEN", "180"))
+    looptijd = float(os.environ.get("LOOP_MINUTEN", "0")) * 60   # 0 = een enkele controle
+    pauze = int(os.environ.get("PAUZE_SECONDEN", "120"))
+    start = time.time()
 
-    totaal_fouten = 0
-    for r in range(rondes):
-        if r:
-            time.sleep(pauze)
-        log(f"Controle {r + 1}/{rondes}")
-        totaal_fouten += controle(cfg, status, droogtest)
+    rondes = fouten_rondes = 0
+    while True:
+        rondes += 1
+        log(f"Controle {rondes}")
+        tenderned_controle(cfg, status, droogtest)
+        bekendmakingen_controle(cfg, status, droogtest)
+        fouten = controle(cfg, status, droogtest, rondes)
+        if fouten and fouten >= len(sites(cfg)):
+            fouten_rondes += 1
         ruim_status_op(status)
         bewaar_json(STATUS_PAD, status)
+        if time.time() - start + pauze > looptijd:
+            break
+        time.sleep(pauze)
 
-    if totaal_fouten and totaal_fouten >= rondes * len(cfg["zoekwoorden"]):
+    if fouten_rondes == rondes:
         sys.exit("Marktplaats gaf bij elke opvraging een fout (mogelijk geblokkeerd).")
 
 
