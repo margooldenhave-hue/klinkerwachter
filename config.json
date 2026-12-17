@@ -90,7 +90,7 @@
   "handelaar_als_naam_bevat": [],
   "tenderned": {
     "_uitleg": "Meldt nieuwe aanbestedingen van TenderNed in een aparte Telegram-groep. Een aanbesteding moet van een opdrachtgever uit de lijst komen EN een van de woorden bevatten.",
-    "aan": true,
+    "aan": false,
     "elke_minuten": 60,
     "max_dagen_oud": 30,
     "woorden": [
@@ -163,7 +163,7 @@
   },
   "bekendmakingen": {
     "_uitleg": "Meldt bekendmakingen (sloop, riolering, herinrichting) van deze gemeenten in de TenderNed-groep.",
-    "aan": true,
+    "aan": false,
     "elke_minuten": 60,
     "terugkijken_dagen": 3,
     "woorden": [
