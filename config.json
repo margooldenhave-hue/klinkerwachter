@@ -46,7 +46,11 @@
     "trilplaat",
     "dealer",
     "te koop gezocht",
-    "op zoek naar"
+    "op zoek naar",
+    "betonklinker",
+    "beton",
+    "graszoden",
+    "gras "
   ],
   "max_advertenties_per_verkoper": 2,
   "handelaren_verkopersnummers": [
@@ -85,11 +89,15 @@
     "SBN BOUW BV",
     "BMF Machines Uw SANY dealer",
     "Fleming Infra",
-    "Pekaar Bestratingsmaterialen"
+    "Pekaar Bestratingsmaterialen",
+    "GBW",
+    "NR Tegelhandel Meijel",
+    "Wood and Stones",
+    "Kouwenhoven Materialen"
   ],
   "handelaar_als_naam_bevat": [],
   "tenderned": {
-    "_uitleg": "Meldt nieuwe aanbestedingen van TenderNed in een aparte Telegram-groep. Een aanbesteding moet van een opdrachtgever uit de lijst komen EN een van de woorden bevatten.",
+    "_uitleg": "Meldt aanbestedingen van TenderNed in een aparte Telegram-groep. Een aanbesteding moet van een opdrachtgever uit de lijst komen EN een van de woorden bevatten. Gegunde opdrachten (code AGO) komen ook door met de naam van de winnende aannemer; daarvoor tellen ook de extra_woorden_gunning mee.",
     "aan": true,
     "elke_minuten": 60,
     "max_dagen_oud": 30,
@@ -147,6 +155,16 @@
       "Provincie Overijssel",
       "Achterhoek",
       "Twente"
+    ],
+    "extra_woorden_gunning": [
+      "bouwrijp",
+      "woonrijp",
+      "wegen",
+      "straat",
+      "plein",
+      "infra",
+      "wijk",
+      "centrum"
     ]
   },
   "2dehands": {
@@ -270,5 +288,13 @@
     "schutting"
   ],
   "_uitleg_categorie": "Advertenties in de categorie Tegels en Klinkers komen altijd door (behalve de uitzonderingen hieronder). Advertenties uit andere categorieen moeten een klinkerwoord bevatten.",
-  "minimaal_m2": 5
+  "minimaal_m2": 5,
+  "sla_over_als_tekst_bevat": [
+    "openingstijden",
+    "showroom"
+  ],
+  "_uitleg_tekst": "Winkels met een vaste voorraad noemen vaak openingstijden of een showroom; die komen niet door. Btw of een bedrijfsnaam is geen probleem.",
+  "sla_nieuw_over": false,
+  "_uitleg_nieuw": "Op true zetten om advertenties met conditie 'Nieuw' over te slaan. Staat uit, omdat particulieren gebruikte stenen soms als nieuw aanbieden.",
+  "_uitleg_verkoper": "Wie in een jaar meer dan dit aantal advertenties in Tegels en Klinkers plaatst, wordt als vaste adverteerder (handelaar) gezien."
 }
