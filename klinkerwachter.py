@@ -118,14 +118,21 @@ def haal_pagina(zoekwoord, offset, cfg, basis="https://www.marktplaats.nl"):
         return json.loads(r.read().decode("utf-8"))
 
 
-def haal_advertenties(cfg, site, paginas, gezien=None):
-    """Geeft een dict sleutel -> advertentie, voor alle zoekwoorden van een site samen.
-    Betaalde Dagtoppers staan altijd bovenaan; daarom bladeren we door tot we een gewone
-    advertentie tegenkomen die we al kenden (dan zijn we bij), met een maximum aantal pagina's."""
+def item_nummer(item_id):
+    try:
+        return int(str(item_id).lstrip("am"))
+    except ValueError:
+        return 0
+
+
+def haal_advertenties(cfg, site, paginas, gezien=None, drempel=0):
+    """Geeft een dict sleutel -> advertentie, voor alle zoekopdrachten van een site samen.
+    Bovenaan staan Dagtoppers en een blok oudere advertenties; daarom bladeren we door tot we een
+    advertentie tegenkomen die we al kenden EN recent is (advertentienummer boven 'drempel')."""
     alle = {}
     fouten = 0
     for woord in site["zoekopdrachten"]:
-        for p in range(paginas if woord else max(paginas, 10)):
+        for p in range(paginas if woord else max(paginas, 12)):
             try:
                 data = haal_pagina(woord, p * PAGINA_GROOTTE, cfg, site["basis"])
             except Exception as e:  # netwerk- of blokkadefout
@@ -141,12 +148,14 @@ def haal_advertenties(cfg, site, paginas, gezien=None):
                     adv["_prefix"] = site["prefix"]
                     sleutel = site["prefix"] + adv["itemId"]
                     alle[sleutel] = adv
-                    if gezien is not None and sleutel in gezien and adv.get("priorityProduct", "NONE") == "NONE":
+                    if (gezien is not None and drempel and sleutel in gezien
+                            and adv.get("priorityProduct", "NONE") == "NONE"
+                            and item_nummer(adv["itemId"]) >= drempel):
                         bij = True
             if len(lijst) < PAGINA_GROOTTE or bij:
                 break
-            time.sleep(random.uniform(1.0, 2.0))  # rustig aan doen
-        time.sleep(random.uniform(1.0, 2.0))
+            time.sleep(random.uniform(0.8, 1.6))  # rustig aan doen
+        time.sleep(random.uniform(0.8, 1.6))
     return alle, fouten
 
 
@@ -165,6 +174,20 @@ def verkoper(adv):
 def is_handelaar(adv, cfg, status):
     sid, naam = verkoper(adv)
     naam_l = naam.lower()
+    if adv.get("_site") == "2dehands.be":
+        be = cfg.get("2dehands") or {}
+        info = adv.get("sellerInformation") or {}
+        if naam_l in {n.lower() for n in be.get("handelaren_namen", [])}:
+            return "op Belgische handelarenlijst"
+        import re
+        for stuk in be.get("handelaar_als_naam_bevat", []):
+            if re.search(r"(^|[^a-z])" + re.escape(stuk.lower()), naam_l):
+                return f"naam bevat '{stuk}'"
+        if info.get("isVerified"):
+            return "geverifieerd bedrijfsaccount"
+        totaal = ((adv.get("otherSellerListings") or {}).get("totalSellerListingsResults") or 0)
+        if totaal > be.get("max_advertenties_verkoper_totaal", 5):
+            return f"{totaal} advertenties in totaal"
     if sid and not adv.get("_prefix") and sid.isdigit() and int(sid) in set(cfg.get("handelaren_verkopersnummers", [])):
         return "op handelarenlijst"
     if naam_l in {n.lower() for n in cfg.get("handelaren_namen", [])}:
@@ -203,7 +226,8 @@ def te_klein(adv, cfg):
     Kijkt naar het kenmerk Totaaloppervlakte en naar m2-getallen in titel/omschrijving."""
     import re
     global M2_PATROON
-    minimaal = cfg.get("minimaal_m2", 0)
+    be_site = adv.get("_site") == "2dehands.be"
+    minimaal = (cfg.get("2dehands") or {}).get("minimaal_m2", 0) if be_site else cfg.get("minimaal_m2", 0)
     if not minimaal:
         return None
     kenmerken = " ".join(str(a.get("value", "")) for a in
@@ -220,6 +244,8 @@ def te_klein(adv, cfg):
             pass
     if getallen and max(getallen) < minimaal:
         return f"maar {max(getallen):g} m²"
+    if be_site and not getallen:
+        return f"geen oppervlakte vermeld (minimaal {minimaal} m² voor Belgie)"
     return None
 
 
@@ -487,8 +513,13 @@ def controle_site(cfg, site, status, droogtest):
     geleerd = status.setdefault("sites_geleerd", [])
     sleutel_geleerd = site["naam"] + "|categorie"   # na overstap op hele categorie opnieuw leren
     eerste_keer = sleutel_geleerd not in geleerd
+    hoogste = status.setdefault("hoogste_nummer", {})
+    vorige = hoogste.get(site["naam"], 0)
+    drempel = vorige - 60000 if vorige else 0   # ca. 2-3 uur aan advertentienummers terug
     advs, fouten = haal_advertenties(cfg, site, PAGINAS_EERSTE_KEER if eerste_keer else PAGINAS_NORMAAL,
-                                   None if eerste_keer else status["gezien"])
+                                   None if eerste_keer else status["gezien"], drempel)
+    if advs:
+        hoogste[site["naam"]] = max([vorige] + [item_nummer(a.get("itemId")) for a in advs.values()])
     if not advs:
         log(f"{site['naam']}: geen advertenties opgehaald ({fouten} fouten).")
         return fouten

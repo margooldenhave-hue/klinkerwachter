@@ -159,6 +159,34 @@
       "waalformaat",
       "dikformaat",
       "oude klinkers"
+    ],
+    "minimaal_m2": 100,
+    "_uitleg_m2": "Alleen melden als er minstens zoveel m2 in titel of omschrijving staat (zonder vermelding: niet melden).",
+    "max_advertenties_verkoper_totaal": 5,
+    "_uitleg_verkoper": "Verkopers met meer dan dit aantal advertenties in totaal, of een geverifieerd bedrijfsaccount, worden als handelaar gezien.",
+    "handelaar_als_naam_bevat": [
+      "recup",
+      "bvba",
+      "bv",
+      "nv",
+      "srl",
+      "sprl",
+      "materialen",
+      "materiaal",
+      "afbraak",
+      "sloop",
+      "handel",
+      "bouw",
+      "bestrating",
+      "tuinaanleg",
+      "natuursteen",
+      "antiek",
+      "oude materialen",
+      "stone",
+      "pierre"
+    ],
+    "handelaren_namen": [
+      "SB Recuperatie Materialen"
     ]
   },
   "bekendmakingen": {
