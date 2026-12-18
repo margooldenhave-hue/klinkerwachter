@@ -41,7 +41,7 @@ HEADERS = {
 PAGINA_GROOTTE = 30          # Marktplaats geeft maximaal 30 per pagina
 PAGINAS_NORMAAL = 5          # max. 150 per zoekwoord; stopt eerder zodra we bij zijn
 PAGINAS_EERSTE_KEER = 8      # bij de eerste keer meer ophalen om handelaren te leren kennen
-VERKOPER_GEHEUGEN_DAGEN = 90
+VERKOPER_GEHEUGEN_DAGEN = 365
 GEZIEN_GEHEUGEN_DAGEN = 30
 
 
@@ -210,6 +210,13 @@ def is_relevant(adv, cfg):
     for w in cfg["sla_over_als_titel_bevat"]:
         if w.lower() in titel:
             return f"titel bevat '{w}'"
+    for w in cfg.get("sla_over_als_tekst_bevat", []):
+        if w.lower() in t:
+            return f"tekst bevat '{w}'"
+    if cfg.get("sla_nieuw_over", True):
+        for a in (adv.get("attributes") or []) + (adv.get("extendedAttributes") or []):
+            if str(a.get("key", "")).lower() in ("condition", "conditie") and str(a.get("value", "")).lower().startswith("nieuw"):
+                return "conditie nieuw"
     klinker_in_titel = any(w.lower() in titel for w in cfg.get("klinkerwoorden_in_titel", []))
     if not klinker_in_titel:
         for w in cfg.get("sla_over_tenzij_klinker_in_titel", []):
@@ -331,12 +338,22 @@ def haal_tenders(paginas=2, grootte=100):
     return alle
 
 
+def code(t, veld):
+    v = t.get(veld)
+    return (v.get("code") or "") if isinstance(v, dict) else ""
+
+
+def is_gunning(t):
+    return code(t, "typePublicatie") == "AGO"
+
+
 def tender_past(t, tcfg):
     opdrachtgever = (t.get("opdrachtgeverNaam") or "").lower()
     tekst_t = f"{t.get('aanbestedingNaam', '')} {t.get('opdrachtBeschrijving', '')}".lower()
     if not any(o.lower() in opdrachtgever for o in tcfg.get("opdrachtgevers", [])):
         return False
-    if not any(w.lower() in tekst_t for w in tcfg.get("woorden", [])):
+    woorden = tcfg.get("woorden", []) + (tcfg.get("extra_woorden_gunning", []) if is_gunning(t) else [])
+    if not any(w.lower() in tekst_t for w in woorden):
         return False
     try:
         datum = datetime.strptime(t.get("publicatieDatum", "")[:10], "%Y-%m-%d")
@@ -345,6 +362,83 @@ def tender_past(t, tcfg):
     except ValueError:
         pass
     return True
+
+
+def pdf_tekst(data):
+    """Tekst uit een pdf halen met pypdf (wordt zo nodig eenmalig geïnstalleerd)."""
+    try:
+        import pypdf
+    except ImportError:
+        import subprocess
+        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "pypdf"],
+                       check=True, timeout=180)
+        import pypdf
+    import io
+    lezer = pypdf.PdfReader(io.BytesIO(data))
+    return "\n".join((p.extract_text() or "") for p in lezer.pages)
+
+
+def winnaars_uit_tekst(tekst):
+    """Zoekt de naam van de winnaar(s) in de tekst van een TenderNed-gunningsbericht.
+    Nieuw formaat (eForms): bij elke organisatie staat 'Officiële naam:' en bij de
+    winnaar de rol 'Winnaar'. Oud formaat: 'contractant' gevolgd door 'Officiële benaming:'."""
+    import re
+    namen = []
+
+    def voeg_toe(naam):
+        naam = re.sub(r"\s+", " ", naam).strip(" ;:,")
+        if naam and len(naam) < 150 and naam not in namen:
+            namen.append(naam)
+
+    # eForms: deel per organisatie (ORG-0001, ORG-0002 ...) en kijk welke de rol Winnaar heeft
+    delen = re.split(r"(?=ORG-\d{4})", tekst)
+    for deel in delen:
+        if not deel.startswith("ORG-"):
+            continue
+        rollen = re.search(r"Rollen van deze organisatie(.{0,400})", deel, re.S)
+        if rollen and re.search(r"Winnaar", rollen.group(1)):
+            m = re.search(r"Offici[eë]le naam:[ \t]*\n?[ \t]*([^\n]+)", deel)
+            if m:
+                voeg_toe(m.group(1))
+    # eForms: deel 'Informatie over winnaars' / 'Winnaar:'
+    if not namen:
+        for m in re.finditer(r"Winnaar:?\s*\n?(?:.{0,200}?)Offici[eë]le naam:[ \t]*\n?[ \t]*([^\n]+)", tekst, re.S):
+            voeg_toe(m.group(1))
+    # oud formaat
+    if not namen:
+        for m in re.finditer(r"contractant.{0,120}?Offici[eë]le benaming:[ \t]*\n?[ \t]*([^\n]+)", tekst, re.S | re.I):
+            voeg_toe(m.group(1))
+    return namen
+
+
+def haal_winnaars(t):
+    url = f"{TENDERNED_URL}/{t.get('publicatieId')}/pdf"
+    req = urllib.request.Request(url, headers={**HEADERS, "Accept": "application/pdf"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        data = r.read()
+    return winnaars_uit_tekst(pdf_tekst(data))
+
+
+def gunning_bericht(t, winnaars):
+    link = (t.get("link") or {}).get("href") or f"https://www.tenderned.nl/aankondigingen/overzicht/{t.get('publicatieId')}"
+    if winnaars:
+        wie = "\n".join(f"🏆 <b>{html.escape(w)}</b>" for w in winnaars)
+    else:
+        wie = "🏆 Winnaar niet automatisch gevonden – staat in het gunningsbericht"
+    beschr = (t.get("opdrachtBeschrijving") or "").strip().replace("\n", " ")
+    if len(beschr) > 250:
+        beschr = beschr[:250].rsplit(" ", 1)[0] + "…"
+    regels = [
+        "🤝 <b>GEGUND – aannemer bekend (via TenderNed)</b>",
+        wie,
+        f"<b>{html.escape(t.get('aanbestedingNaam', ''))}</b>",
+        f"🏛 {html.escape(t.get('opdrachtgeverNaam', ''))} · gepubliceerd {html.escape(t.get('publicatieDatum', ''))}",
+    ]
+    if beschr:
+        regels.append(html.escape(beschr))
+    regels.append("💡 Bel deze aannemer: vrijkomende klinkers opkopen/afvoeren.")
+    regels.append(f'<a href="{html.escape(link)}">👉 Open op TenderNed</a>')
+    return "\n".join(regels)
 
 
 def tender_bericht(t):
@@ -395,11 +489,20 @@ def tenderned_controle(cfg, status, droogtest):
         if not tender_past(t, tcfg):
             continue
         log(f"  TENDERNED: {t.get('aanbestedingNaam')} – {t.get('opdrachtgeverNaam')}")
+        if is_gunning(t):
+            try:
+                winnaars = haal_winnaars(t)
+            except Exception as e:
+                log(f"  Winnaar ophalen mislukt: {e}")
+                winnaars = []
+            tekst_bericht = gunning_bericht(t, winnaars)
+        else:
+            tekst_bericht = tender_bericht(t)
         if droogtest:
-            print(tender_bericht(t), "\n")
+            print(tekst_bericht, "\n")
             continue
         try:
-            stuur_telegram(tender_bericht(t), chat)
+            stuur_telegram(tekst_bericht, chat)
             gemeld += 1
             time.sleep(1)
         except Exception as e:
