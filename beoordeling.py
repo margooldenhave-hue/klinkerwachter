@@ -22,13 +22,16 @@ STERK = re.compile(
     r"klinker(?:s|tjes)?\b|kleiklinker|waa?lt?jes|waalformaat|dikformaa?t|dik formaat|keiformaat|kei formaat|"
     r"\bwaal\b|duimers?\b|kassei|kinderkop|straatste(?:en|nen)|straatklinker|boerenklinker|gebakken")
 # Woorden waaruit blijkt dat het om een ondergrond gaat die weg kan
+# Bij beton is het woord klinkers in de omschrijving niet genoeg: dan moet er iets op gebakken stenen wijzen
+GEBAKKEN = re.compile(r"gebakken|waa?lt?jes|waalformaat|dikformaa?t|keiformaat|kleiklinker|duimers?\b|kassei|kinderkop")
 ONDERGROND = re.compile(r"\boprit|\berf\b|\bterras(?:sen)?\b|bestrating|straatwerk|uitbreken|opbreken|opgebroken|tuinpad")
 STEEN = re.compile(r"ste(?:en|nen)\b|bestrating|tegels?\b|\bpuin\b")
 
 # Vraagt iemand zelf iets, of is het verhuur? Dan nooit melden.
 ALTIJD_WEG = re.compile(
     r"\bgezocht\b|\bgevraagd\b|\bik zoek\b|\bwij zoeken\b|\bwij kopen\b|\binkoop\b|\bin(?:koop)?\s*-?\s*en\s+verkoop\b|"
-    r"\bwie heeft\b|\bop zoek naar\b|\bte huur\b|verhuur")
+    r"\bwie heeft\b|\bop zoek naar\b|\bte huur\b|verhuur|"
+    r"schrijfschrift|medeklinker|fugensanierung|neu verfugen|fabrieksprij")
 
 # Harde groepen: ander product. Alleen als er daarnaast nog straatstenen in de titel staan, gaat de AI kijken.
 HARD = [
@@ -38,17 +41,19 @@ HARD = [
         r"\w*zaag(?:machine|blad)?\b|kruiwagen\w*|voeghamer\w*")),
     ("machine", re.compile(
         r"\w*maaier\w*|puinbreker\w*|\bbreker\b|trilplaat\w*|\btrilstamper\w*|\w*machine\w*|minigraver\w*|graafmachine\w*|"
-        r"shovel\w*|\btractor\w*|\baanhanger\w*")),
+        r"shovel\w*|\btractor\w*|\btrekker\b|heftruck\w*|\baanhanger\w*")),
     ("ijzerwaren of ander materiaal", re.compile(
         r"t-?\s?profiel\w*|\btee\s?ijzer\w*|stalen\s+\w*profiel\w*|hoekijzer\w*|\w*kunstgras\w*|graszoden\w*|\brubber\w*|"
-        r"boomschors\w*|schutting\w*|bielz\w*")),
+        r"boomschors\w*|schutting\w*|bielz\w*|\bhouten\b|steenschot\w*|vensterbank\w*|\bdorpels?\b|"
+        r"schrijfschrift|schrijven|\bgroep 3\b|medeklinker\w*|\bletters?\b")),
     ("dienst", re.compile(
         r"tuinman\w*|tuinservice\w*|tuinonderhoud\w*|tuinaanleg\w*|hoveniers?\w*|stratenmaker\w*|straatmaker\w*|"
         r"bestratingen\b|grondwerk\w*")),
 ]
 # Zachte groepen: verkeerd materiaal, maar mensen benoemen stenen vaak verkeerd. De omschrijving telt dus mee.
 ZACHT = [
-    ("beton", re.compile(r"\w*beton\w*|patioblok\w*|stapelblok\w*|muurblok\w*|keerwand\w*|varkensrooster\w*|\broosters?\b|"
+    ("beton", re.compile(r"(?:\bbkk|\bbss|\bh|\w*beton\w*)[\s-]*klinkers?\b|klinkers?\s+bkk\b|\w*beton\w*|patioblok\w*|stapelblok\w*|muurblok\w*|keerwand\w*|varkensrooster\w*|\broosters?\b|"
+                         r"kalkzand\w*|koppelst\w*|cobb?(?:le|el)[\s-]?ston\w*|\btrommel\s?stenen|tumbelton\w*|\bl[\s-]?elementen?\b|"
                          r"palissade\w*|opsluitband\w*|trottoirband\w*|stelconplat\w*")),
     ("metselsteen", re.compile(r"metselste\w*|gevelste\w*|bakste\w*|steenstrip\w*")),
     ("natuursteen of vloer", re.compile(r"natuurste\w*|hardste\w*|bourgondische\w*|\bdallen\b|graniet\w*|marmer\w*|plavuiz\w*|"
@@ -97,6 +102,14 @@ def lokaal(adv, cfg):
     for naam, patroon in ZACHT:
         if patroon.search(titel):
             rest = patroon.sub(" ", titel)
+            # Waalformaat en dikformaat zijn ook maten van metselstenen: die tellen hier niet als bewijs
+            if naam == "metselsteen" and not re.search(r"klinker|waaltjes|straat", f"{rest} {omschrijving}") \
+                    and not ONDERGROND.search(f"{rest} {omschrijving}"):
+                return "weg", naam
+            if naam == "beton":
+                if STERK.search(rest) or GEBAKKEN.search(omschrijving):
+                    return "door", "beton, maar mogelijk ook gebakken stenen"
+                return "weg", naam
             if STERK.search(rest) or STERK.search(omschrijving) or ONDERGROND.search(f"{rest} {omschrijving}"):
                 return "door", f"{naam}, maar mogelijk ook straatstenen"
             return "weg", naam
@@ -110,6 +123,29 @@ def lokaal(adv, cfg):
     if STEEN.search(titel) or ONDERGROND.search(titel) or STERK.search(omschrijving):
         return "door", "aanwijzing buiten de categorie"
     return "weg", "geen aanwijzing voor straatstenen"
+
+
+def zonder_ai(adv):
+    """Extra regels zolang er geen AI-sleutel is. Geeft een reden om over te slaan, of None."""
+    titel = titel_van(adv)
+    if (re.search(r"(?<!als )\bnieuwe?\b(?!\s+(?:oprit|terras|tuin|huis|bestrating))", titel)
+            and not re.search(r"\boude?\b|gebruikt|vrijgekomen", titel)):
+        return "nieuwe stenen"
+    kenmerken = {str(a.get("value", "")).strip().lower() for a in
+                 (adv.get("attributes") or []) + (adv.get("extendedAttributes") or [])}
+    if {"nieuw", "beton"} <= kenmerken:     # 'Beton' alleen is onbetrouwbaar, samen met 'Nieuw' niet
+        return "nieuwe betonstenen"
+    return None
+
+
+def feiten_uit_tekst(adv):
+    """Zonder AI: alleen wat letterlijk en eenduidig in de tekst staat."""
+    tekst = tekst_van(adv)
+    m2 = {g.replace(",", ".") for g in re.findall(r"(\d+(?:,\d+)?)\s*(?:m2|m²|vierkante\s*meter)", tekst)}
+    ligt = re.search(r"nog (?:in de grond|eruit)|ligt er nog|liggen er nog|zelf (?:te )?(?:uit|op|ver|ont|weg)\w*", tekst)
+    los = re.search(r"\bpallets?\b|big\s?bags?|gerooid|(?:reeds|al) (?:opgebroken|uitgebroken)|op een hoop", tekst)
+    return {"m2": float(m2.pop()) if len(m2) == 1 else None,
+            "verwijderen": "onbekend" if bool(ligt) == bool(los) else "ligt er nog in" if ligt else "al opgebroken"}
 
 
 def dringend(adv):

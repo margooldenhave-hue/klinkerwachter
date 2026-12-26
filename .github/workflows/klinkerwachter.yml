@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  actions: write   # om zelf de volgende ronde te starten
 
 concurrency:
   group: klinkerwachter
@@ -46,3 +47,20 @@ jobs:
           git add status.json
           if [ -f feedback.enc ]; then git add feedback.enc; fi
           git diff --cached --quiet || (git commit -m "status bijgewerkt" && git pull --rebase -X theirs && git push)
+
+      # GitHub start geplande rondes vaak te laat (gaten tot ruim een uur). Daarom start elke geslaagde
+      # ronde zelf de volgende. Het schema bovenaan blijft als vangnet, ook na een fout.
+      - name: Volgende ronde klaarzetten
+        if: success()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          wachtend=0
+          for stand in pending queued waiting; do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/klinkerwachter.yml/runs?status=$stand" --jq .total_count)
+            wachtend=$((wachtend + n))
+          done
+          if [ "$wachtend" -eq 0 ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/klinkerwachter.yml/dispatches" -f ref="$GITHUB_REF_NAME"
+          fi

@@ -48,6 +48,8 @@ PAGINAS_NORMAAL = 5          # max. 150 per zoekwoord; stopt eerder zodra we bij
 PAGINAS_EERSTE_KEER = 8      # bij de eerste keer meer ophalen om handelaren te leren kennen
 VERKOPER_GEHEUGEN_DAGEN = 365
 GEZIEN_GEHEUGEN_DAGEN = 30
+ANKERS = 30                  # zoveel nieuwste advertenties onthouden we per zoekopdracht
+ANKERS_NODIG = 10            # zoveel daarvan moeten we terugzien voordat we stoppen met bladeren
 AFGEWEZEN_GEHEUGEN_DAGEN = 180  # zo lang laten we de AI niet opnieuw naar dezelfde afgewezen advertentie kijken
 GEMELD_GEHEUGEN_DAGEN = 730  # een advertentie die later omhoog wordt geplaatst, melden we niet nog eens
 
@@ -136,13 +138,17 @@ def item_nummer(item_id):
         return 0
 
 
-def haal_advertenties(cfg, site, paginas, gezien=None, drempel=0):
+def haal_advertenties(cfg, site, paginas, ankers=None):
     """Geeft een dict sleutel -> advertentie, voor alle zoekopdrachten van een site samen.
-    Bovenaan staan Dagtoppers en een blok oudere advertenties; daarom bladeren we door tot we een
-    advertentie tegenkomen die we al kenden EN recent is (advertentienummer boven 'drempel')."""
+    Bovenaan staan Dagtoppers en een blok oudere advertenties. In dat blok kan ook een recente, al bekende
+    advertentie staan. Eén bekende is dus geen bewijs dat we bij zijn: we bladeren door tot we ANKERS_NODIG
+    van de nieuwste advertenties van de vorige keer hebben teruggezien. 'ankers' wordt hier bijgewerkt."""
+    ankers = {} if ankers is None else ankers
     alle = {}
     fouten = 0
     for woord in site["zoekopdrachten"]:
+        plek = f"{site['naam']}|{woord or 'categorie'}"
+        bekend, terug, nummers = set(ankers.get(plek, [])), set(), set()
         for p in range(paginas if woord else max(paginas, 12)):
             try:
                 data = haal_pagina(woord, p * PAGINA_GROOTTE, cfg, site["basis"])
@@ -151,7 +157,6 @@ def haal_advertenties(cfg, site, paginas, gezien=None, drempel=0):
                 fouten += 1
                 break
             lijst = data.get("listings") or []
-            bij = False
             for adv in lijst:
                 if adv.get("itemId"):
                     adv["_site"] = site["naam"]
@@ -159,13 +164,13 @@ def haal_advertenties(cfg, site, paginas, gezien=None, drempel=0):
                     adv["_prefix"] = site["prefix"]
                     sleutel = site["prefix"] + adv["itemId"]
                     alle[sleutel] = adv
-                    if (gezien is not None and drempel and sleutel in gezien
-                            and adv.get("priorityProduct", "NONE") == "NONE"
-                            and item_nummer(adv["itemId"]) >= drempel):
-                        bij = True
-            if len(lijst) < PAGINA_GROOTTE or bij:
+                    nummers.add(item_nummer(adv["itemId"]))
+                    if adv.get("priorityProduct", "NONE") == "NONE" and item_nummer(adv["itemId"]) in bekend:
+                        terug.add(item_nummer(adv["itemId"]))
+            if len(lijst) < PAGINA_GROOTTE or len(terug) >= ANKERS_NODIG:
                 break
             time.sleep(random.uniform(0.8, 1.6))  # rustig aan doen
+        ankers[plek] = sorted(bekend | nummers, reverse=True)[:ANKERS]
         time.sleep(random.uniform(0.8, 1.6))
     return alle, fouten
 
@@ -291,17 +296,19 @@ def bericht(adv, oordeel=None, label=""):
         f"{vlag}🧱 <b>{html.escape(adv.get('title', ''))}</b>",
         f"💶 {html.escape(prijs_tekst(adv))}   📍 {html.escape(plaats)}   👤 {html.escape(naam)}",
     ]
+    gegevens = oordeel or beoordeling.feiten_uit_tekst(adv)
+    feiten = []
+    if gegevens["m2"]:
+        feiten.append(f"📐 {getal(gegevens['m2'])} m²")
     if oordeel:
-        feiten = []
-        if oordeel["m2"]:
-            feiten.append(f"📐 {getal(oordeel['m2'])} m²")
         per_m2 = beoordeling.prijs_per_m2(adv, oordeel)
         if per_m2:
             feiten.append(f"€ {per_m2:.2f} per m²".replace(".", ","))
-        if oordeel["verwijderen"] != "onbekend":
-            feiten.append("⛏ ligt er nog in" if oordeel["verwijderen"] == "ligt er nog in" else "📦 al opgebroken")
-        if feiten:
-            regels.append("   ".join(feiten))
+    if gegevens["verwijderen"] != "onbekend":
+        feiten.append("⛏ ligt er nog in" if gegevens["verwijderen"] == "ligt er nog in" else "📦 al opgebroken")
+    if feiten:
+        regels.append("   ".join(feiten))
+    if oordeel:
         teken = "❓ <b>Twijfel:</b>" if oordeel["oordeel"] == "twijfel" else "💡"
         regels.append(f"{teken} {html.escape(oordeel['motivatie'][:250])}")
     if label:
@@ -766,6 +773,8 @@ def beoordeel(adv, cfg, status, ai, opslag):
                 label = "Niet door AI bekeken (storing)"
     if handelaar:
         return False, handelaar, None, ""
+    if not label and beoordeling.zonder_ai(adv):
+        return False, beoordeling.zonder_ai(adv), None, ""
     if hints and not label:
         label = "Mogelijk een handelaar"
     if cfg.get("sla_nieuw_over") and "nieuw" in " ".join(
@@ -779,13 +788,8 @@ def controle_site(cfg, site, status, droogtest, ai=None, opslag=None):
     geleerd = status.setdefault("sites_geleerd", [])
     sleutel_geleerd = site["naam"] + "|categorie"   # na overstap op hele categorie opnieuw leren
     eerste_keer = sleutel_geleerd not in geleerd
-    hoogste = status.setdefault("hoogste_nummer", {})
-    vorige = hoogste.get(site["naam"], 0)
-    drempel = vorige - 60000 if vorige else 0   # ca. 2-3 uur aan advertentienummers terug
     advs, fouten = haal_advertenties(cfg, site, PAGINAS_EERSTE_KEER if eerste_keer else PAGINAS_NORMAAL,
-                                   None if eerste_keer else status["gezien"], drempel)
-    if advs:
-        hoogste[site["naam"]] = max([vorige] + [item_nummer(a.get("itemId")) for a in advs.values()])
+                                   status.setdefault("ankers", {}))
     if not advs:
         log(f"{site['naam']}: geen advertenties opgehaald ({fouten} fouten).")
         return fouten

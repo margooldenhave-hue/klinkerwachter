@@ -26,7 +26,7 @@ ONGEWENST = [
     ("m2479504378", TK, "uitstekende electrische grasmaaier", "weg"),
     ("m2479672621", "doe-het-zelf-en-verbouw/metselstenen", "voorradig wienerberger metselstenen df ws optima", "weg"),
     ("m2479761218", "tuin-en-terras/zitmaaiers", "john deere zitmaaier", "weg"),
-    ("m2479762403", "doe-het-zelf-en-verbouw/metselstenen", "metselstenen waal dikformaat 175 p pak 15 400st", "ai"),
+    ("m2479762403", "doe-het-zelf-en-verbouw/metselstenen", "metselstenen waal dikformaat 175 p pak 15 400st", "weg"),
     ("m2438128908", TK, "in en verkoop van oude bouwmaterialen stenen dakpan enz", "weg"),
     ("m2480225694", "dieren-en-toebehoren/paarden-en-pony-s-hoofdstellen-en-tuigage", "zadelkar", "weg"),
     ("m2480168858", TK, "nieuw 32 m2 gekloven blauwe hardsteen klinkers 20x5x5 cm", "ai"),
@@ -137,6 +137,27 @@ def test_goede_voorbeelden(nr, cat, titel, omschrijving):
     stenen = [{"key": "material", "value": "Beton"}, {"key": "condition", "value": "Zo goed als nieuw"}]
     for ai in (None, NepAI()):
         assert kw.beoordeel(adv(titel, omschrijving, cat, nr, attributes=stenen), CFG, nieuwe_status(), ai, {})[0]
+
+
+def test_foute_voorbeelden_zonder_ai():
+    """Zolang er geen AI is, komen er van de 28 nog 3 door."""
+    extra = {"m2480487945": {"attributes": [{"value": "Beton"}, {"value": "Nieuw"}]},
+             "m1566142787": {"sellerInformation": {"sellerId": 3, "sellerName": "Klinkerduijn"}}}
+    door = {nr for nr, cat, titel, _ in ONGEWENST
+            if kw.beoordeel(adv(titel, "", cat, nr, **extra.get(nr, {})), CFG, nieuwe_status(), None, {})[0]}
+    assert door == {"m2436069019", "m2478230212", "m2480738028"}
+
+
+@pytest.mark.parametrize("titel", ["Oude klinkers, wij krijgen nieuwe", "Klinkers over door nieuwe oprit", "Klinkers zo goed als nieuw"])
+def test_nieuw_in_context(titel):
+    assert kw.beoordeel(adv(titel), CFG, nieuwe_status(), None, {})[0]
+
+
+def test_melding_zonder_ai():
+    t = kw.bericht(adv("Klinkers 80 m2", "zelf uitbreken"))
+    assert "📐 80 m²" in t and "ligt er nog in" in t and "💡" not in t and "per m²" not in t
+    t = kw.bericht(adv("Klinkers 80 m2", "of 40 m2, op pallets"))
+    assert "📐" not in t and "al opgebroken" in t
 
 
 def test_bedrijf_en_vaste_adverteerder_niet_uitgesloten():
@@ -268,3 +289,40 @@ def test_reacties_alleen_uit_eigen_groep(monkeypatch, tmp_path):
     assert not opslag["m9"]["reacties"] and status["telegram_offset"] == 2
     kw.verwerk_reacties(status, opslag, 0)
     assert opslag["m9"]["reacties"][""]["oordeel"] == "interessant" and gedaan[-1] == "editMessageReplyMarkup"
+
+
+def test_bekende_advertentie_in_bovenste_blok_stopt_bladeren_niet(monkeypatch):
+    """Eerder bleef de rest van de lijst soms uren onzichtbaar en kwamen de meldingen daarna in één keer."""
+    monkeypatch.setattr(kw.time, "sleep", lambda s: None)
+    blok = [1000 + i for i in range(60)] + [8990]              # oud blok bovenaan, met één recente bekende erin
+    chronologisch = list(range(9000, 8600, -1))
+    lijst = blok + chronologisch
+    opgehaald = []
+
+    def pagina(woord, offset, cfg, basis):
+        opgehaald.append(offset)
+        return {"listings": [{"itemId": f"m{n}"} for n in lijst[offset:offset + kw.PAGINA_GROOTTE]]}
+
+    monkeypatch.setattr(kw, "haal_pagina", pagina)
+    site = {"naam": "Marktplaats", "basis": "", "prefix": "", "zoekopdrachten": [None]}
+    ankers = {}
+    kw.haal_advertenties(CFG, site, 5, ankers)
+    assert len(ankers["Marktplaats|categorie"]) == kw.ANKERS
+
+    lijst[61:61] = [9003, 9002, 8500]                          # drie nieuwe, waarvan één laat vrijgegeven
+    opgehaald.clear()
+    gevonden, _ = kw.haal_advertenties(CFG, site, 5, ankers)
+    assert {"m9003", "m9002", "m8500"} <= set(gevonden)
+    assert len(opgehaald) <= 4                                 # en niet onnodig ver doorbladeren
+    assert ankers["Marktplaats|categorie"][0] == 9003
+
+
+@pytest.mark.parametrize("titel", ["Groep 3 schrijven Klinkers schrijfschrift", "Fugensanierung & Klinker neu verfugen",
+                                   "Klinkers bkk", "Gebruikte koppelstones", "Trekker Genkinger Hubtex"])
+def test_ruis_uit_het_logboek(titel):
+    assert not kw.beoordeel(adv(titel), CFG, nieuwe_status(), None, {})[0]
+
+
+@pytest.mark.parametrize("titel,naam", [("Oud gebakken waaltjes", "HEDOWA"), ("Dikformaat rood", "De Klinker Sierbestrating")])
+def test_vaste_handelaren(titel, naam):
+    assert not kw.beoordeel(adv(titel, sellerInformation={"sellerId": 5, "sellerName": naam}), CFG, nieuwe_status(), None, {})[0]
