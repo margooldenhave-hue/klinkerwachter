@@ -5,13 +5,14 @@ van particulieren via Telegram.
 
 Werking per controle:
   1. Haalt voor elk zoekwoord de nieuwste advertenties op (zonder in te loggen).
-  2. Telt per verkoper hoeveel verschillende advertenties hij heeft; wie er meer dan
-     'max_advertenties_per_verkoper' heeft, of op de handelarenlijst staat, wordt overgeslagen.
-  3. Slaat betonklinkers, tegels, 'gezocht'-advertenties e.d. over.
-  4. Stuurt voor elke nog niet eerder geziene advertentie van vandaag/gisteren een Telegram-bericht.
+  2. Snelle regels halen duidelijke missers eruit (zie beoordeling.py): ander product, handelarenlijst, te klein.
+  3. Claude leest van de rest de hele advertentie en bekijkt de foto's. Lukt dat niet, dan melden we toch.
+  4. Stuurt voor elke nog niet eerder gemelde advertentie van vandaag/gisteren een Telegram-bericht met knoppen.
+  5. Tussen twee controles door worden de knoppen onder de meldingen verwerkt (zie feedback.py).
 
 Omgevingsvariabelen:
   TELEGRAM_TOKEN, TELEGRAM_CHAT_ID  - verplicht om berichten te versturen
+  ANTHROPIC_API_KEY - voor de AI-beoordeling; zonder sleutel werken alleen de snelle regels
   LOOP_MINUTEN (standaard 0 = eenmalig), PAUZE_SECONDEN (standaard 120) - hoe lang en hoe vaak kijken
   DROOGTEST=1 - niets versturen, alleen tonen wat er verstuurd zou worden
 """
@@ -26,9 +27,13 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone, timedelta
 
+import beoordeling
+import feedback
+
 MAP = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PAD = os.path.join(MAP, "config.json")
 STATUS_PAD = os.path.join(MAP, "status.json")
+FEEDBACK_PAD = os.path.join(MAP, "feedback.enc")
 
 ZOEK_URL = "https://www.marktplaats.nl/lrp/api/search"
 BASIS_URL = "https://www.marktplaats.nl"
@@ -43,6 +48,8 @@ PAGINAS_NORMAAL = 5          # max. 150 per zoekwoord; stopt eerder zodra we bij
 PAGINAS_EERSTE_KEER = 8      # bij de eerste keer meer ophalen om handelaren te leren kennen
 VERKOPER_GEHEUGEN_DAGEN = 365
 GEZIEN_GEHEUGEN_DAGEN = 30
+AFGEWEZEN_GEHEUGEN_DAGEN = 180  # zo lang laten we de AI niet opnieuw naar dezelfde afgewezen advertentie kijken
+GEMELD_GEHEUGEN_DAGEN = 730  # een advertentie die later omhoog wordt geplaatst, melden we niet nog eens
 
 
 def log(*a):
@@ -73,6 +80,10 @@ def nu_ts():
 def ruim_status_op(status):
     grens_gezien = nu_ts() - GEZIEN_GEHEUGEN_DAGEN * 86400
     status["gezien"] = {k: v for k, v in status["gezien"].items() if v >= grens_gezien}
+    grens_gemeld = nu_ts() - GEMELD_GEHEUGEN_DAGEN * 86400
+    status["gemeld"] = {k: v for k, v in status.get("gemeld", {}).items() if v >= grens_gemeld}
+    grens_af = nu_ts() - AFGEWEZEN_GEHEUGEN_DAGEN * 86400
+    status["afgewezen"] = {k: v for k, v in status.get("afgewezen", {}).items() if v >= grens_af}
     grens_verk = nu_ts() - VERKOPER_GEHEUGEN_DAGEN * 86400
     for sid in list(status["verkopers"]):
         adv = {k: v for k, v in status["verkopers"][sid].items() if v >= grens_verk}
@@ -195,34 +206,22 @@ def is_handelaar(adv, cfg, status):
     for stuk in cfg.get("handelaar_als_naam_bevat", []):
         if stuk.lower() in f" {naam_l} ":
             return f"naam bevat '{stuk.strip()}'"
-    aantal = len(status["verkopers"].get(sid, {}))
+    return None
+
+
+def is_eigen(adv, cfg):
+    return verkoper(adv)[1].lower() in {n.lower() for n in cfg.get("eigen_namen", [])}
+
+
+def twijfel_over_aanbieder(adv, cfg, status):
+    """Aanwijzingen voor een handelaar. Nooit genoeg om af te wijzen: de AI weegt ze mee, zonder AI komt er een label."""
+    hints = []
+    aantal = len(status["verkopers"].get(verkoper(adv)[0], {}))
     if aantal > cfg.get("max_advertenties_per_verkoper", 2):
-        return f"{aantal} advertenties"
-    return None
-
-
-def is_relevant(adv, cfg):
-    t = tekst(adv)
-    titel = (adv.get("title") or "").lower()
-    in_categorie = adv.get("categoryId") == cfg.get("categorie_tegels_en_klinkers_id", 280)
-    if not in_categorie and not any(w.lower() in t for w in cfg["moet_een_van_deze_woorden_bevatten"]):
-        return "geen klinkerwoord (andere categorie)"
-    for w in cfg["sla_over_als_titel_bevat"]:
-        if w.lower() in titel:
-            return f"titel bevat '{w}'"
-    for w in cfg.get("sla_over_als_tekst_bevat", []):
-        if w.lower() in t:
-            return f"tekst bevat '{w}'"
-    if cfg.get("sla_nieuw_over", True):
-        for a in (adv.get("attributes") or []) + (adv.get("extendedAttributes") or []):
-            if str(a.get("key", "")).lower() in ("condition", "conditie") and str(a.get("value", "")).lower().startswith("nieuw"):
-                return "conditie nieuw"
-    klinker_in_titel = any(w.lower() in titel for w in cfg.get("klinkerwoorden_in_titel", []))
-    if not klinker_in_titel:
-        for w in cfg.get("sla_over_tenzij_klinker_in_titel", []):
-            if w.lower() in titel:
-                return f"titel bevat '{w}' (zonder klinkerwoord)"
-    return None
+        hints.append(f"deze aanbieder plaatste {aantal} advertenties in Tegels en Klinkers in het afgelopen jaar")
+    if beoordeling.WINKEL.search(tekst(adv)):
+        hints.append("de tekst bevat woorden die winkels vaak gebruiken")
+    return hints
 
 
 M2_PATROON = None
@@ -279,7 +278,7 @@ def prijs_tekst(adv):
     }.get(soort, euro if cent else "?")
 
 
-def bericht(adv):
+def bericht(adv, oordeel=None, label=""):
     _, naam = verkoper(adv)
     plaats = (adv.get("location") or {}).get("cityName", "")
     attrs = ", ".join(a.get("value", "") for a in (adv.get("attributes") or []) if a.get("value"))
@@ -292,6 +291,21 @@ def bericht(adv):
         f"{vlag}🧱 <b>{html.escape(adv.get('title', ''))}</b>",
         f"💶 {html.escape(prijs_tekst(adv))}   📍 {html.escape(plaats)}   👤 {html.escape(naam)}",
     ]
+    if oordeel:
+        feiten = []
+        if oordeel["m2"]:
+            feiten.append(f"📐 {getal(oordeel['m2'])} m²")
+        per_m2 = beoordeling.prijs_per_m2(adv, oordeel)
+        if per_m2:
+            feiten.append(f"€ {per_m2:.2f} per m²".replace(".", ","))
+        if oordeel["verwijderen"] != "onbekend":
+            feiten.append("⛏ ligt er nog in" if oordeel["verwijderen"] == "ligt er nog in" else "📦 al opgebroken")
+        if feiten:
+            regels.append("   ".join(feiten))
+        teken = "❓ <b>Twijfel:</b>" if oordeel["oordeel"] == "twijfel" else "💡"
+        regels.append(f"{teken} {html.escape(oordeel['motivatie'][:250])}")
+    if label:
+        regels.append(f"⚠️ {html.escape(label)}")
     if attrs:
         regels.append(f"🏷 {html.escape(attrs)}")
     if omschr:
@@ -300,22 +314,93 @@ def bericht(adv):
     return "\n".join(regels)
 
 
-def stuur_telegram(tekst_html, chat=None):
+def getal(x):
+    return f"{x:.1f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
+def telegram(methode, wachten=30, **velden):
+    token = os.environ.get("TELEGRAM_TOKEN", "").strip()
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/{methode}",
+                                 data=json.dumps(velden).encode(), headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=wachten) as r:
+        antwoord = json.loads(r.read().decode())
+    if not antwoord.get("ok"):
+        raise RuntimeError(f"Telegram-fout: {antwoord.get('description')}")
+    return antwoord["result"]
+
+
+def stuur_telegram(tekst_html, chat=None, knoppen=None):
     token = os.environ.get("TELEGRAM_TOKEN", "").strip()
     chat = (chat or os.environ.get("TELEGRAM_CHAT_ID", "")).strip()
     if not token or not chat:
         raise RuntimeError("TELEGRAM_TOKEN of TELEGRAM_CHAT_ID ontbreekt")
-    data = urllib.parse.urlencode({
-        "chat_id": chat,
-        "text": tekst_html,
-        "parse_mode": "HTML",
-        "disable_web_page_preview": "false",
-    }).encode()
-    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=data)
-    with urllib.request.urlopen(req, timeout=30) as r:
-        antwoord = json.loads(r.read().decode())
-    if not antwoord.get("ok"):
-        raise RuntimeError(f"Telegram-fout: {antwoord}")
+    velden = {"chat_id": chat, "text": tekst_html, "parse_mode": "HTML", "disable_web_page_preview": False}
+    if knoppen:
+        velden["reply_markup"] = knoppen
+    telegram("sendMessage", **velden)
+
+
+def kosten_tekst(status):
+    regels = [f"{m}: {v['aantal']} advertenties beoordeeld, ${v['dollar']:.2f}".replace(".", ",")
+              for m, v in sorted(status.get("ai_verbruik", {}).items())[-6:]]
+    return "💶 <b>Kosten van de AI per maand</b>\n" + ("\n".join(regels) or "Nog niets verbruikt")
+
+
+def stuur_overzicht(opslag):
+    """Stuurt alle meldingen en reacties als CSV-bestand naar de groep."""
+    grens = "klinkerwachter-bestand"
+    velden = {"chat_id": os.environ["TELEGRAM_CHAT_ID"].strip(), "caption": f"{len(opslag)} meldingen"}
+    delen = [f'--{grens}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n' for k, v in velden.items()]
+    delen.append(f'--{grens}\r\nContent-Disposition: form-data; name="document"; filename="klinkerwachter.csv"\r\n'
+                 f"Content-Type: text/csv\r\n\r\n{feedback.als_csv(opslag)}\r\n--{grens}--\r\n")
+    req = urllib.request.Request(f"https://api.telegram.org/bot{os.environ['TELEGRAM_TOKEN'].strip()}/sendDocument",
+                                 data="".join(delen).encode("utf-8"),
+                                 headers={"Content-Type": f"multipart/form-data; boundary={grens}"})
+    urllib.request.urlopen(req, timeout=60).close()
+
+
+def verwerk_reacties(status, opslag, seconden):
+    """Wacht 'seconden' en verwerkt intussen direct de knoppen onder de meldingen.
+    Telegram bewaart reacties 24 uur, dus ook wat tussen twee runs wordt ingedrukt komt aan."""
+    einde = time.time() + seconden
+    eigen_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    while True:
+        rest = int(einde - time.time())
+        try:
+            updates = telegram("getUpdates", wachten=60, offset=status.get("telegram_offset", 0),
+                               timeout=max(0, min(rest, 45)), allowed_updates=["callback_query", "message"])
+        except Exception as e:
+            log(f"Reacties ophalen mislukt: {type(e).__name__}")
+            time.sleep(max(0, einde - time.time()))
+            return
+        for u in updates:
+            status["telegram_offset"] = u["update_id"] + 1
+            cb, bericht_in = u.get("callback_query"), u.get("message") or {}
+            try:
+                if cb:
+                    m = cb.get("message") or {}
+                    if str((m.get("chat") or {}).get("id")) != eigen_chat:
+                        continue
+                    nieuw, melding = feedback.verwerk_knop(opslag, cb)
+                    # Eerst opslaan, dan pas bevestigen
+                    feedback.bewaar(FEEDBACK_PAD, os.environ["TELEGRAM_TOKEN"].strip(), opslag)
+                    try:
+                        telegram("answerCallbackQuery", callback_query_id=cb["id"], text=melding)
+                    except Exception:
+                        pass  # te laat beantwoord; de reactie zelf is al opgeslagen
+                    if nieuw:
+                        telegram("editMessageReplyMarkup", chat_id=m["chat"]["id"], message_id=m["message_id"],
+                                 reply_markup=nieuw)
+                elif str((bericht_in.get("chat") or {}).get("id")) == eigen_chat:
+                    opdracht = (bericht_in.get("text") or "").split("@")[0].strip()
+                    if opdracht == "/overzicht":
+                        stuur_overzicht(opslag)
+                    elif opdracht == "/kosten":
+                        stuur_telegram(kosten_tekst(status))
+            except Exception as e:
+                log(f"Reactie verwerken mislukt: {type(e).__name__}")
+        if time.time() >= einde:
+            return
 
 
 # ---------------------------------------------------------------- TenderNed
@@ -600,7 +685,7 @@ def bekendmakingen_controle(cfg, status, droogtest):
 
 # ---------------------------------------------------------------- hoofdlus
 
-def controle(cfg, status, droogtest, ronde=1):
+def controle(cfg, status, droogtest, ronde=1, ai=None, opslag=None):
     """Elke ronde: de hele categorie Tegels en Klinkers (nieuwste eerst).
     Elke 'zoekwoorden_elke_n_rondes' rondes ook de zoekwoorden over heel de site,
     voor advertenties die in een andere categorie zijn geplaatst."""
@@ -608,11 +693,89 @@ def controle(cfg, status, droogtest, ronde=1):
     n = max(1, int(cfg.get("zoekwoorden_elke_n_rondes", 5)))
     for site in sites(cfg):
         site["zoekopdrachten"] = [None] + (site["zoekwoorden"] if (ronde - 1) % n == 0 else [])
-        totaal_fouten += controle_site(cfg, site, status, droogtest)
+        totaal_fouten += controle_site(cfg, site, status, droogtest, ai, opslag)
     return totaal_fouten
 
 
-def controle_site(cfg, site, status, droogtest):
+_wacht_op_versturen = {}
+
+
+def haal_bytes(url):
+    with urllib.request.urlopen(urllib.request.Request(url, headers={**HEADERS, "Accept": "*/*"}), timeout=30) as r:
+        return r.read(8_000_000)
+
+
+def beoordeel(adv, cfg, status, ai, opslag):
+    """Geeft (melden, reden voor het logboek, oordeel van de AI of None, label voor in de melding)."""
+    stap1, reden = beoordeling.lokaal(adv, cfg)
+    if stap1 == "weg":
+        return False, reden, None, ""
+    klein = te_klein(adv, cfg)
+    if klein:
+        return False, klein, None, ""
+    if not is_recent(adv):
+        return False, f"niet nieuw ({adv.get('date')})", None, ""
+    if is_eigen(adv, cfg):
+        return False, "eigen advertentie", None, ""
+    hints = twijfel_over_aanbieder(adv, cfg, status)
+    handelaar = is_handelaar(adv, cfg, status)
+    if handelaar and "lijst" not in handelaar and ai:
+        # Een bedrijfsnaam of zakelijk account zegt niet genoeg: het kan een stratenmaker of aannemer zijn
+        hints.append(f"mogelijk een bedrijf ({handelaar})")
+        handelaar = None
+    if handelaar:
+        # Bekende handelaren alleen laten beoordelen als de partij dringend weg lijkt te moeten
+        if not ai or not beoordeling.dringend(adv):
+            return False, handelaar, None, ""
+        hints.append("deze aanbieder staat bekend als handelaar")
+
+    label = ""
+    if ai:
+        vandaag = datetime.now().strftime("%Y-%m-%d")
+        teller = status.get("ai_teller") or {}
+        teller = teller if teller.get("dag") == vandaag else {"dag": vandaag, "aantal": 0}
+        if teller["aantal"] >= cfg.get("ai_maximaal_per_dag", 300):
+            label = "Niet door AI bekeken (daglimiet bereikt)"
+        else:
+            teller["aantal"] += 1
+            status["ai_teller"] = teller
+            try:
+                omschrijving = adv.get("description") or ""
+                try:
+                    pagina = haal_bytes(adv.get("_basis", BASIS_URL) + adv.get("vipUrl", "")).decode("utf-8", "replace")
+                    omschrijving = beoordeling.volledige_omschrijving(pagina, omschrijving)
+                    adv["description"] = omschrijving
+                    time.sleep(random.uniform(0.8, 1.6))
+                except Exception as e:
+                    log(f"  Hele advertentie ophalen mislukt: {type(e).__name__}")
+                fotos = []
+                for url in beoordeling.foto_urls(adv):
+                    try:
+                        blok = beoordeling.foto_blok(haal_bytes(url))
+                        if blok:
+                            fotos.append(blok)
+                    except Exception:
+                        pass  # zonder deze foto verder
+                inhoud = beoordeling.advertentie_tekst(adv, prijs_tekst(adv), omschrijving, hints)
+                oordeel = beoordeling.met_ai(ai, inhoud, fotos, feedback.voorbeelden(opslag or {}),
+                                             status.setdefault("ai_verbruik", {}))
+                melden = oordeel["oordeel"] != "niet interessant"
+                return melden, f"AI: {oordeel['oordeel']}, {oordeel['reden_afwijzing'] or oordeel['materiaal']}", oordeel, ""
+            except Exception as e:
+                log(f"  AI-beoordeling mislukt: {type(e).__name__}")
+                label = "Niet door AI bekeken (storing)"
+    if handelaar:
+        return False, handelaar, None, ""
+    if hints and not label:
+        label = "Mogelijk een handelaar"
+    if cfg.get("sla_nieuw_over") and "nieuw" in " ".join(
+            str(a.get("value", "")) for a in (adv.get("attributes") or []) + (adv.get("extendedAttributes") or [])
+            if str(a.get("key", "")).lower() in ("condition", "conditie")).lower().split():
+        return False, "conditie nieuw", None, ""
+    return True, reden, None, label
+
+
+def controle_site(cfg, site, status, droogtest, ai=None, opslag=None):
     geleerd = status.setdefault("sites_geleerd", [])
     sleutel_geleerd = site["naam"] + "|categorie"   # na overstap op hele categorie opnieuw leren
     eerste_keer = sleutel_geleerd not in geleerd
@@ -641,23 +804,36 @@ def controle_site(cfg, site, status, droogtest):
         status["gezien"][sleutel] = nu_ts()
         if eerste_keer:
             continue  # eerste keer: alleen leren, niet melden
-        reden = is_relevant(adv, cfg) or te_klein(adv, cfg) or is_handelaar(adv, cfg, status)
-        if not reden and not is_recent(adv):
-            reden = f"niet nieuw ({adv.get('date')})"
-        if reden:
-            log(f"  overgeslagen ({reden}): {adv.get('title')} – {verkoper(adv)[1]}")
+        if sleutel in status.setdefault("gemeld", {}) or sleutel in status.setdefault("afgewezen", {}):
             continue
-        log(f"  MELDING {site['naam']}: {adv.get('title')} – {verkoper(adv)[1]}")
+        # Mislukte het versturen net, dan niet opnieuw voor een beoordeling betalen
+        melden, reden, oordeel, label = _wacht_op_versturen.pop(sleutel, None) or beoordeel(adv, cfg, status, ai, opslag)
+        if not melden:
+            if oordeel:
+                status["afgewezen"][sleutel] = nu_ts()
+            log(f"  overgeslagen ({reden}): {sleutel} {adv.get('title')}")
+            continue
+        log(f"  MELDING {site['naam']} ({reden}): {sleutel} {adv.get('title')}")
         if droogtest:
-            print(bericht(adv), "\n")
+            print(bericht(adv, oordeel, label), "\n")
         else:
             try:
-                stuur_telegram(bericht(adv))
+                stuur_telegram(bericht(adv, oordeel, label),
+                               knoppen=feedback.knoppen(sleutel) if opslag is not None else None)
                 verstuurd += 1
+                status["gemeld"][sleutel] = nu_ts()
+                if opslag is not None:
+                    opslag[sleutel] = {
+                        "gemeld": nu_ts(), "titel": adv.get("title") or "", "aanbieder": verkoper(adv)[1],
+                        "verkoper_id": verkoper(adv)[0], "plaats": (adv.get("location") or {}).get("cityName", ""),
+                        "prijs": prijs_tekst(adv), "m2": oordeel["m2"] if oordeel else None,
+                        "ai": oordeel["oordeel"] if oordeel else "", "omschrijving": (adv.get("description") or "")[:3000],
+                        "link": adv.get("_basis", BASIS_URL) + adv.get("vipUrl", ""), "reacties": {}}
                 time.sleep(1)
             except Exception as e:
                 log(f"  Versturen mislukt: {e}")
                 del status["gezien"][sleutel]  # volgende keer opnieuw proberen
+                _wacht_op_versturen[sleutel] = (melden, reden, oordeel, label)
     if eerste_keer:
         geleerd.append(sleutel_geleerd)
         log(f"{site['naam']} eerste keer: {len(advs)} advertenties geleerd, nog geen meldingen.")
@@ -671,6 +847,32 @@ def controle_site(cfg, site, status, droogtest):
     return fouten
 
 
+def start_ai():
+    if not os.environ.get("ANTHROPIC_API_KEY", "").strip():
+        log("Geen ANTHROPIC_API_KEY: alleen de snelle regels worden gebruikt.")
+        return None
+    try:
+        import anthropic
+        return anthropic.Anthropic(timeout=60.0)
+    except Exception as e:
+        log(f"AI starten mislukt: {type(e).__name__}")
+        return None
+
+
+def start_opslag(droogtest):
+    """Geeft de opgeslagen reacties, of None als knoppen niet mogelijk zijn."""
+    token = os.environ.get("TELEGRAM_TOKEN", "").strip()
+    if droogtest or not token:
+        return None
+    try:
+        opslag = feedback.laad(FEEDBACK_PAD, token)
+        feedback.bewaar(FEEDBACK_PAD, token, opslag)
+        return opslag
+    except Exception as e:
+        log(f"Opslag van reacties niet beschikbaar, meldingen gaan zonder knoppen: {type(e).__name__}")
+        return None
+
+
 def main():
     cfg = laad_json(CONFIG_PAD, None)
     if cfg is None:
@@ -680,6 +882,8 @@ def main():
     looptijd = float(os.environ.get("LOOP_MINUTEN", "0")) * 60   # 0 = een enkele controle
     pauze = int(os.environ.get("PAUZE_SECONDEN", "120"))
     start = time.time()
+    ai = start_ai()
+    opslag = start_opslag(droogtest)
 
     rondes = fouten_rondes = 0
     while True:
@@ -687,14 +891,19 @@ def main():
         log(f"Controle {rondes}")
         tenderned_controle(cfg, status, droogtest)
         bekendmakingen_controle(cfg, status, droogtest)
-        fouten = controle(cfg, status, droogtest, rondes)
+        fouten = controle(cfg, status, droogtest, rondes, ai, opslag)
         if fouten and fouten >= len(sites(cfg)):
             fouten_rondes += 1
         ruim_status_op(status)
+        klaar = time.time() - start + pauze > looptijd
+        if opslag is not None:
+            feedback.bewaar(FEEDBACK_PAD, os.environ["TELEGRAM_TOKEN"].strip(), opslag)
+            verwerk_reacties(status, opslag, 0 if klaar else pauze)
         bewaar_json(STATUS_PAD, status)
-        if time.time() - start + pauze > looptijd:
+        if klaar:
             break
-        time.sleep(pauze)
+        if opslag is None:
+            time.sleep(pauze)
 
     if fouten_rondes == rondes:
         sys.exit("Marktplaats gaf bij elke opvraging een fout (mogelijk geblokkeerd).")

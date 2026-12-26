@@ -1,0 +1,28 @@
+name: Proef
+
+on:
+  workflow_dispatch:
+    inputs:
+      nummers:
+        description: "Advertentienummers, gescheiden door spaties"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  proef:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet -r requirements.txt pytest
+      - run: python -m pytest -q tests
+      - name: Advertenties beoordelen
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          NUMMERS: ${{ inputs.nummers }}
+        run: python proef.py $NUMMERS

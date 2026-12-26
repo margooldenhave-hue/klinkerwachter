@@ -23,12 +23,17 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Hulpprogramma's installeren
+        continue-on-error: true
+        run: pip install --quiet -r requirements.txt
+
       - name: Marktplaats controleren
         timeout-minutes: 57
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_CHAT_ID_TENDERNED: ${{ secrets.TELEGRAM_CHAT_ID_TENDERNED }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           LOOP_MINUTEN: "50"
           PAUZE_SECONDEN: "120"
         run: python klinkerwachter.py
@@ -39,4 +44,5 @@ jobs:
           git config user.name "klinkerwachter"
           git config user.email "klinkerwachter@users.noreply.github.com"
           git add status.json
+          if [ -f feedback.enc ]; then git add feedback.enc; fi
           git diff --cached --quiet || (git commit -m "status bijgewerkt" && git pull --rebase -X theirs && git push)

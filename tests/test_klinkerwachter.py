@@ -1,0 +1,270 @@
+"""Test zonder internet: python -m pytest tests"""
+import json
+import os
+import sys
+import time
+import types
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import beoordeling
+import feedback
+import klinkerwachter as kw
+
+CFG = json.load(open(kw.CONFIG_PAD, encoding="utf-8"))
+TK = "tuin-en-terras/tegels-en-klinkers"
+
+# De 28 meldingen die Margo niet had willen krijgen: nummer, categorie, titel (uit de link van de advertentie).
+# 'weg' = snelle regels volstaan; 'ai' = de titel alleen is niet genoeg.
+ONGEWENST = [
+    ("m2436069019", "doe-het-zelf-en-verbouw/vloerdelen-en-plavuizen", "natuursteen vloeren bourgondische dallen waaltjes tegels", "ai"),
+    ("m2478230212", "doe-het-zelf-en-verbouw/metselstenen", "gebakken klinker waal dikformaat rood bruin", "ai"),
+    ("m2479374111", "doe-het-zelf-en-verbouw/metselstenen", "1 actie actie toppersssss metselstenen", "weg"),
+    ("m2479401487", TK, "varkensroosters", "weg"),
+    ("m2479169845", TK, "mbi patioblokken strak antraciet 60x15x15 cm 40 stuks", "weg"),
+    ("m2479504378", TK, "uitstekende electrische grasmaaier", "weg"),
+    ("m2479672621", "doe-het-zelf-en-verbouw/metselstenen", "voorradig wienerberger metselstenen df ws optima", "weg"),
+    ("m2479761218", "tuin-en-terras/zitmaaiers", "john deere zitmaaier", "weg"),
+    ("m2479762403", "doe-het-zelf-en-verbouw/metselstenen", "metselstenen waal dikformaat 175 p pak 15 400st", "ai"),
+    ("m2438128908", TK, "in en verkoop van oude bouwmaterialen stenen dakpan enz", "weg"),
+    ("m2480225694", "dieren-en-toebehoren/paarden-en-pony-s-hoofdstellen-en-tuigage", "zadelkar", "weg"),
+    ("m2480168858", TK, "nieuw 32 m2 gekloven blauwe hardsteen klinkers 20x5x5 cm", "ai"),
+    ("m2480236299", "tuin-en-terras/tuinhekken-en-hekwerk", "klinker klem rek knikmops", "weg"),
+    ("m2480411887", "tuin-en-terras/terrasdelen-en-vlonders", "6 5m2 nieuwe waaljes auxo over", "ai"),
+    ("m2480433429", TK, "keerwanden", "weg"),
+    ("m2480381486", TK, "matom richtijzer mtrij", "weg"),
+    ("m1566142787", "doe-het-zelf-en-verbouw/overige-doe-het-zelf-en-verbouw", "gebakken 7 duimers dikformaat klinkers grote partijen", "ai"),
+    ("m2480430477", "doe-het-zelf-en-verbouw/gereedschap-handgereedschap", "robuuste stratenmakershamer straathamer", "weg"),
+    ("m2448956284", "zakelijke-goederen/machines-en-bouw-overig", "puinbreker aftakas aangedreven", "weg"),
+    ("m2480446852", "tuin-en-terras/hand-tuingereedschap", "matom klinkertrekker mtpbl", "weg"),
+    ("m2480487945", TK, "marlux antraciet stenen 20x30 5m2 restant", "ai"),
+    ("m2480722022", TK, "matom steentrekker mtpbl", "weg"),
+    ("m2480738028", TK, "extra hard gebakken kleiklinkers per m2", "ai"),
+    ("m2480772942", TK, "tuinman tuinservice", "weg"),
+    ("m2480773336", TK, "tuinman tuinservice", "weg"),
+    ("m2480853942", TK, "stalen t profiel tee ijzer 25x25x3 mm", "weg"),
+    ("m1276866556", "diensten-en-vakmensen/tuinmannen-en-stratenmakers", "psk bestratingen en tuinaanleg", "weg"),
+    ("m2480890560", "doe-het-zelf-en-verbouw/transportwagens", "giant stenen klem giant sluiting", "weg"),
+]
+
+# De goede voorbeelden van Margo: nummer, categorie, titel, kern van de omschrijving
+GOED = [
+    ("m2444204113", TK, "Te koop oud gebakken dikformaat", "partij, prijs in overleg"),
+    ("m2480692302", TK, "Klinkers 55 meter", "gratis"),
+    ("m2480272995", TK, "Ca 48 m2 stenen waalformaat", "op pallets, doe een bod"),
+    ("dyon-arends", TK, "Gebakken waaltjes 35 m2 op pallet", ""),
+    ("m2478565694", TK, "120m2 authentieke kasseien uit belgie", "natuursteen, van een kerkplein, gratis"),
+    ("m2479817595", TK, "Waaltjes", "circa 75 m2, 35 euro per m2"),
+    ("m2479500857", "tuin-en-terras/grind-keien-en-split", "7 gebakken straatklinkers", "70 m2, gerooid, liggen op een hoop"),
+    ("m2442756138", TK, "Oude gebakken keiformaat klinkers ca 825m2", "beschikbaar in het voorjaar"),
+    ("m2443270651", TK, "Gebruikte klinkers voor terras of oprit", ""),
+    ("m2467082681", TK, "Gebruikte gebakken waalformaat klinkers voor terras of oprit", "200 m2"),
+    ("m2477961751", TK, "Ongeveer 140 m2 klinkers gratis op te halen", "zelf ontstraten"),
+    ("m2467757820", TK, "Oud gebakken dikformaat", "ongeveer 375 m2"),
+    ("m2480917251", TK, "Ca 65m2 oud gebakken waaltjes 5 duimers klinkers op pallets", ""),
+    ("m2479712072", TK, "Oudenallen klinkers dikformaat ca 20m2", "in bigbags en op 1 pallet"),
+]
+
+# Bedachte voorbeelden van partijen die nooit door de snelle regels mogen sneuvelen: titel, omschrijving, categorie
+GEWENST = [
+    ("Oude waaltjes en betontegels, eigen oprit", "200 m2 waaltjes, zelf weghalen", TK),
+    ("Oprit moet weg, gratis stenen", "oude rode stenen 80 m2, zelf uitbreken", "tuin-en-terras/overige-tuin-en-terras"),
+    ("Klinkers in halfsteensverband", "oude gebakken stenen", TK),
+    ("Betonstenen gratis afhalen", "Het zijn denk ik gebakken klinkers van de oude oprit", TK),
+    ("Bakstenen van terras", "liggen er nog in, ongeveer 40 m2", "doe-het-zelf-en-verbouw/metselstenen"),
+    ("Partij oude straatstenen", "", "doe-het-zelf-en-verbouw/overige-doe-het-zelf-en-verbouw"),
+    ("Klinkers met gratis klinkertrekker", "60 m2", TK),
+    ("Boerenklinkers erf", "vrijgekomen bij verbouwing", TK),
+    ("Tegels en stenen gratis", "tuin wordt opnieuw aangelegd, waaltjes en tegels", TK),
+    ("Kei formaat 300 m2", "", TK),
+    ("Stratenmaker heeft partij stenen over", "van een klus", "diensten-en-vakmensen/tuinmannen-en-stratenmakers"),
+]
+
+
+def adv(titel, omschrijving="", cat=TK, nr="m9", **extra):
+    return {"itemId": nr, "title": titel, "description": omschrijving, "vipUrl": f"/v/{cat}/{nr}-x", "date": "Vandaag",
+            "categoryId": 280 if cat == TK else 999, "sellerInformation": {"sellerId": 77, "sellerName": "Jan"},
+            "location": {"cityName": "Lochem"}, "priceInfo": {"priceType": "FIXED", "priceCents": 40000},
+            "_basis": "https://www.marktplaats.nl", "_prefix": "", "_site": "Marktplaats", **extra}
+
+
+def oordeel(**extra):
+    return {"aangeboden_product": "klinkers", "materiaal": "gebakken", "gebruikt": "gebruikt", "m2": 80,
+            "prijs_geldt_voor": "hele partij", "verwijderen": "ligt er nog in", "aanbieder": "particulier",
+            "oordeel": "interessant", "reden_afwijzing": None, "motivatie": "Oude gebakken klinkers van een oprit.", **extra}
+
+
+class NepAI:
+    """Doet alsof hij Claude is en bewaart de vraag."""
+    def __init__(self, antwoord=None, stop="end_turn", fout=None):
+        self.antwoord, self.stop, self.fout, self.vragen = antwoord or oordeel(), stop, fout, []
+        self.messages = self
+
+    def create(self, **vraag):
+        self.vragen.append(vraag)
+        if self.fout:
+            raise self.fout
+        return types.SimpleNamespace(stop_reason=self.stop, usage=types.SimpleNamespace(input_tokens=3000, output_tokens=400), content=[
+            types.SimpleNamespace(type="thinking"), types.SimpleNamespace(type="text", text=json.dumps(self.antwoord))])
+
+
+def nieuwe_status():
+    return {"gezien": {}, "verkopers": {}, "gemeld": {}}
+
+
+@pytest.fixture(autouse=True)
+def geen_internet(monkeypatch):
+    monkeypatch.setattr(kw.time, "sleep", lambda s: None)
+    monkeypatch.setattr(kw, "haal_bytes", lambda url: b"\xff\xd8\xff foto" if "foto" in url else b"<html></html>")
+
+
+@pytest.mark.parametrize("nr,cat,titel,verwacht", ONGEWENST)
+def test_ongewenst(nr, cat, titel, verwacht):
+    stap, reden = beoordeling.lokaal(adv(titel, cat=cat, nr=nr), CFG)
+    assert (stap == "weg") == (verwacht == "weg"), reden
+
+
+@pytest.mark.parametrize("titel,omschrijving,cat", GEWENST)
+def test_gewenst_blijft(titel, omschrijving, cat):
+    for ai in (None, NepAI()):
+        melden, reden, _, _ = kw.beoordeel(adv(titel, omschrijving, cat), CFG, nieuwe_status(), ai, {})
+        assert melden, reden
+
+
+@pytest.mark.parametrize("nr,cat,titel,omschrijving", GOED)
+def test_goede_voorbeelden(nr, cat, titel, omschrijving):
+    stenen = [{"key": "material", "value": "Beton"}, {"key": "condition", "value": "Zo goed als nieuw"}]
+    for ai in (None, NepAI()):
+        assert kw.beoordeel(adv(titel, omschrijving, cat, nr, attributes=stenen), CFG, nieuwe_status(), ai, {})[0]
+
+
+def test_bedrijf_en_vaste_adverteerder_niet_uitgesloten():
+    status = {**nieuwe_status(), "verkopers": {"77": {f"m{i}": 1 for i in range(9)}}}
+    ai = NepAI()
+    assert kw.beoordeel(adv("Klinkers", "over van een project"), CFG, status, ai, {})[0]
+    assert "9 advertenties" in ai.vragen[0]["messages"][0]["content"][-1]["text"]
+    assert kw.beoordeel(adv("Klinkers"), CFG, status, None, {})[3] == "Mogelijk een handelaar"
+    be = {"_site": "2dehands.be", "_prefix": "be:", "sellerInformation": {"sellerId": 5, "sellerName": "Peeters Bouw BV"}}
+    assert kw.beoordeel(adv("Oude klinkers 200 m2", **be), CFG, nieuwe_status(), ai, {})[0]
+    assert not kw.beoordeel(adv("Oude klinkers 60 m2", **be), CFG, nieuwe_status(), ai, {})[0]    # minimaal 100 m2
+
+
+def test_afgewezen_en_mislukt_versturen_kosten_maar_een_keer(monkeypatch):
+    monkeypatch.setattr(kw, "haal_advertenties", lambda *a: ({"m9": adv("Oude klinkers")}, 0))
+    for antwoord, versturen_lukt in ((oordeel(oordeel="niet interessant"), True), (oordeel(), False)):
+        def stuur(*a, **k):
+            if not versturen_lukt:
+                raise RuntimeError("storing")
+        monkeypatch.setattr(kw, "stuur_telegram", stuur)
+        ai, status = NepAI(antwoord), {**nieuwe_status(), "sites_geleerd": ["Marktplaats|categorie"]}
+        for _ in range(3):
+            status["gezien"].clear()
+            kw.controle_site(CFG, {"naam": "Marktplaats"}, status, False, ai, {})
+        assert len(ai.vragen) == 1
+        assert status["ai_verbruik"][time.strftime("%Y-%m")]["aantal"] == 1
+        assert "$0,00" in kw.kosten_tekst(status)
+        kw._wacht_op_versturen.clear()
+
+
+def test_ai_wijst_af_en_storing_meldt_toch():
+    nee = NepAI(oordeel(oordeel="niet interessant", reden_afwijzing="verkeerd materiaal"))
+    assert not kw.beoordeel(adv("Klinkers"), CFG, nieuwe_status(), nee, {})[0]
+    for kapot in (NepAI(fout=RuntimeError("x")), NepAI(stop="max_tokens"), NepAI(stop="refusal")):
+        melden, _, o, label = kw.beoordeel(adv("Klinkers"), CFG, nieuwe_status(), kapot, {})
+        assert melden and o is None and "storing" in label
+
+
+def test_daglimiet():
+    ai, status = NepAI(), nieuwe_status()
+    cfg = {**CFG, "ai_maximaal_per_dag": 1}
+    kw.beoordeel(adv("Klinkers"), cfg, status, ai, {})
+    assert "daglimiet" in kw.beoordeel(adv("Klinkers"), cfg, status, ai, {})[3]
+    assert len(ai.vragen) == 1
+
+
+def test_handelaar_alleen_bij_dringend():
+    h = {"sellerInformation": {"sellerId": 1, "sellerName": "Kouwenhoven Materialen"}}
+    assert not kw.beoordeel(adv("Klinkers", "200 m2", **h), CFG, nieuwe_status(), NepAI(), {})[0]
+    assert kw.beoordeel(adv("Klinkers", "Moet deze week weg", **h), CFG, nieuwe_status(), NepAI(), {})[0]
+    eigen = {"sellerInformation": {"sellerId": 1, "sellerName": "Klinkerhof"}}
+    assert not kw.beoordeel(adv("Klinkers", "moet weg", **eigen), CFG, nieuwe_status(), NepAI(), {})[0]
+
+
+def test_vraag_aan_ai_bevat_fotos_en_hele_tekst(monkeypatch):
+    lang = "Oude klinkers van onze oprit, ongeveer 80 m2. Ze liggen er nog in en u mag ze zelf weghalen & meenemen."
+    pagina = '<script>window.__CONFIG__ = {"a":' + json.dumps(lang.replace("&", "&amp;") + "\nTweede regel.") + '}</script>'
+    monkeypatch.setattr(kw, "haal_bytes", lambda u: b"\xff\xd8\xff" if "foto" in u else pagina.encode())
+    ai = NepAI()
+    kw.beoordeel(adv("Klinkers", lang[:60] + "...", imageUrls=["//img/foto1", "//img/foto2"]), CFG, nieuwe_status(), ai, {})
+    inhoud = ai.vragen[0]["messages"][0]["content"]
+    assert [b["type"] for b in inhoud] == ["image", "image", "text"]
+    assert "zelf weghalen & meenemen. Tweede regel." in inhoud[-1]["text"]
+
+
+def test_melding():
+    t = kw.bericht(adv("Klinkers <oud>"), oordeel())
+    assert "📐 80 m²" in t and "€ 5,00 per m²" in t and "ligt er nog in" in t and "&lt;oud&gt;" in t and "💡" in t
+    assert "Twijfel" in kw.bericht(adv("K"), oordeel(oordeel="twijfel", m2=None))
+
+
+def test_geen_dubbele_melding_na_omhoogplaatsen(monkeypatch):
+    verstuurd = []
+    monkeypatch.setattr(kw, "stuur_telegram", lambda t, chat=None, knoppen=None: verstuurd.append(knoppen))
+    monkeypatch.setattr(kw, "haal_advertenties", lambda *a: ({"m9": adv("Oude klinkers")}, 0))
+    status, opslag = nieuwe_status(), {}
+    status["sites_geleerd"] = ["Marktplaats|categorie"]
+    site = {"naam": "Marktplaats"}
+    kw.controle_site(CFG, site, status, False, NepAI(), opslag)
+    status["gezien"].clear()   # na 30 dagen vergeet 'gezien' het nummer
+    kw.controle_site(CFG, site, status, False, NepAI(), opslag)
+    assert len(verstuurd) == 1 and opslag["m9"]["aanbieder"] == "Jan"
+
+
+def melding(gemeld=None):
+    return {"gemeld": gemeld or int(time.time()), "titel": "=Klinkers", "aanbieder": "Jan", "verkoper_id": "77", "plaats": "Lochem",
+            "prijs": "€ 1", "m2": 5, "ai": "interessant", "omschrijving": "geheime tekst", "link": "https://x", "reacties": {}}
+
+
+def test_knoppen_opslag_en_overzicht(tmp_path):
+    data, pad = {"m9": melding(), "m8": melding()}, str(tmp_path / "f.enc")
+    wie, margo = {"from": {"id": 1, "first_name": "Robin"}}, {"from": {"id": 2, "first_name": "Margo"}}
+    toetsen, _ = feedback.verwerk_knop(data, {"data": "n|m9", **wie})
+    assert len(toetsen["inline_keyboard"]) == len(beoordeling.REDENEN) + 1
+    assert all(len(k["callback_data"].encode()) <= 64 for rij in toetsen["inline_keyboard"] for k in rij)
+    feedback.verwerk_knop(data, {"data": "r|m9|3", **wie})
+    toetsen, _ = feedback.verwerk_knop(data, {"data": "i|m9", **margo})
+    assert [r["oordeel"] for r in data["m9"]["reacties"].values()] == ["niet interessant", "interessant"]
+    assert [rij[0]["text"] for rij in toetsen["inline_keyboard"]] == ["👍 Interessant: Margo", "👎 Niet interessant: Robin (te duur)"]
+    assert "te duur" in feedback.voorbeelden(data) and "Jan" not in feedback.voorbeelden(data)
+    feedback.bewaar(pad, "token", data)
+    eerste = open(pad).read()
+    assert "geheime" not in eerste and feedback.laad(pad, "token") == data
+    data["m8"]["m2"] = 6
+    feedback.bewaar(pad, "token", data)
+    assert eerste.splitlines()[1] == open(pad).read().splitlines()[1]   # m9 is niet gewijzigd
+    with pytest.raises(Exception):
+        feedback.laad(pad, "andere sleutel")
+    assert "'=Klinkers" in feedback.als_csv(data)
+    assert feedback.verwerk_knop(data, {"data": "i|m404"})[0] is None
+
+
+def test_reacties_alleen_uit_eigen_groep(monkeypatch, tmp_path):
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "-100")
+    monkeypatch.setenv("TELEGRAM_TOKEN", "t")
+    monkeypatch.setattr(kw, "FEEDBACK_PAD", str(tmp_path / "f.enc"))
+    knop = lambda n, chat: {"update_id": n, "callback_query": {"id": "1", "data": "i|m9", "from": {"first_name": "A"},
+                                                               "message": {"message_id": 5, "chat": {"id": chat}}}}
+    wachtrij, gedaan = [[knop(1, -999)], [knop(2, -100)]], []
+
+    def nep(methode, wachten=30, **velden):
+        gedaan.append(methode)
+        if methode == "answerCallbackQuery":
+            raise RuntimeError("te laat")
+        return wachtrij.pop(0) if methode == "getUpdates" else {}
+    monkeypatch.setattr(kw, "telegram", nep)
+    status, opslag = {}, {"m9": melding()}
+    kw.verwerk_reacties(status, opslag, 0)
+    assert not opslag["m9"]["reacties"] and status["telegram_offset"] == 2
+    kw.verwerk_reacties(status, opslag, 0)
+    assert opslag["m9"]["reacties"][""]["oordeel"] == "interessant" and gedaan[-1] == "editMessageReplyMarkup"

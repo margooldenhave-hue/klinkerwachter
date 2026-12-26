@@ -1,9 +1,17 @@
 # Klinkerwachter
 
-Stuurt een Telegram-bericht met link zodra er op Marktplaats een nieuwe advertentie met
-(gebakken) klinkers, waaltjes, dikformaten of keiformaten verschijnt **van een particulier**.
-Handelaren (verkopers met meer dan 2 advertenties, of op de lijst in `config.json`),
-betonklinkers, tegels en "gezocht"-advertenties worden overgeslagen.
+Stuurt een Telegram-bericht met link zodra er op Marktplaats of 2dehands.be een nieuwe partij gebruikte gebakken
+bestrating verschijnt die interessant is voor de inkoop.
+
+1. **Snelle regels** (`beoordeling.py`) halen duidelijke missers eruit: gereedschap, machines, diensten, beton,
+   metselstenen en bekende handelaren. Ze kijken naar wat er wordt aangeboden, niet naar losse woorden.
+2. **AI-beoordeling** (Claude) leest daarna de hele advertentie en bekijkt maximaal drie foto's. Bij twijfel, een storing
+   of de daglimiet komt de melding toch, met een label.
+3. **Knoppen** onder elke melding: Interessant of Niet interessant, met een reden. De laatste reacties gaan als voorbeeld
+   mee naar de AI. Een enkele afwijzing sluit nooit een aanbieder of soort steen uit.
+
+Typ in de Telegram-groep `/overzicht` voor alle meldingen en reacties als bestand (Excel), of `/kosten` voor het
+verbruik van de AI per maand.
 
 Draait gratis bij GitHub, ook als jullie computer uit staat. Er wordt ongeveer elke 3 minuten
 gekeken (GitHub start soms een paar minuten later dan gepland).
@@ -43,6 +51,11 @@ gekeken (GitHub start soms een paar minuten later dan gepland).
 2. Naam `TELEGRAM_TOKEN`, waarde: de token uit stap 1 → **Add secret**.
 3. Nogmaals: naam `TELEGRAM_CHAT_ID`, waarde: de chat-ID uit stap 2 → **Add secret**.
 
+### Stap 4b – AI-sleutel (voor de beoordeling van tekst en foto's)
+1. Maak op platform.claude.com een sleutel (API key) aan en koop tegoed (minimaal $5).
+2. Voeg hem in GitHub op dezelfde manier toe als bij stap 4, met de naam `ANTHROPIC_API_KEY`.
+   Zonder deze sleutel werken alleen de snelle regels.
+
 ### Stap 5 – Starten
 1. Ga naar het tabblad **Actions**. Klik eventueel op *I understand my workflows, go ahead and enable them*.
 2. Klik links op **Klinkerwachter** → **Run workflow** → **Run workflow**.
@@ -61,11 +74,21 @@ Open `config.json` op GitHub en klik op het potloodje:
 |---|---|
 | Zoekwoorden | `zoekwoorden` |
 | Een handelaar die toch doorkomt blokkeren | naam toevoegen aan `handelaren_namen` (exact zoals op Marktplaats) |
-| Ongewenste soorten overslaan | woord toevoegen aan `sla_over_als_titel_bevat` |
-| Strenger/soepeler op handelaren | `max_advertenties_per_verkoper` (standaard 2) |
+| Een woord altijd overslaan (spaarzaam gebruiken) | `altijd_overslaan_als_titel_bevat` |
+| Vanaf hoeveel advertenties iemand mogelijk handelaar is | `max_advertenties_per_verkoper` (standaard 2) |
+| Rem op de AI-kosten | `ai_maximaal_per_dag` (standaard 300) |
 
 ## Pauzeren of stoppen
 Tabblad **Actions** → **Klinkerwachter** → knop **···** → **Disable workflow**.
+
+## Opslag van reacties
+De repository is openbaar. Titels, aanbieders en reacties staan daarom versleuteld in `feedback.enc`. De sleutel komt uit
+`TELEGRAM_TOKEN`. Vraag dus eerst `/overzicht` op voordat je bij BotFather een nieuw token maakt, en verwijder daarna
+`feedback.enc`. Meldingen zonder reactie worden na 60 dagen gewist, meldingen met reactie na 2 jaar.
+
+## Testen
+`python -m pytest tests` test alles zonder internet. **Actions** → **Proef** → **Run workflow** beoordeelt bestaande
+advertenties op nummer, zonder iets naar Telegram te sturen.
 
 ## Problemen
 - **Geen berichten en in Actions staan rode kruisjes** met "mogelijk geblokkeerd": Marktplaats weigert
