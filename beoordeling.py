@@ -30,7 +30,7 @@ STEEN = re.compile(r"ste(?:en|nen)\b|bestrating|tegels?\b|\bpuin\b")
 # Vraagt iemand zelf iets, of is het verhuur? Dan nooit melden.
 ALTIJD_WEG = re.compile(
     r"\bgezocht\b|\bgevraagd\b|\bik zoek\b|\bwij zoeken\b|\bwij kopen\b|\binkoop\b|\bin(?:koop)?\s*-?\s*en\s+verkoop\b|"
-    r"\bwie heeft\b|\bop zoek naar\b|\bte huur\b|verhuur|"
+    r"\bwie heeft\b|\bop\s?zoek naar\b|\bte huur\b|verhuur|"
     r"schrijfschrift|medeklinker|fugensanierung|neu verfugen|fabrieksprij|postkaart|prentbriefkaart|wandbord|putdeksel|vuurvaste?\b|muurdekste|"
     r"^(?!.*(?:partij|vrij|\bover\b|\d\s*m2)).*(?:\w*werken\b|aanbrengen\b)")
 
@@ -39,7 +39,7 @@ HARD = [
     ("gereedschap", re.compile(
         r"(?:klinker|ste(?:en|nen)|tegel|straat|band(?:en)?)s?[\s-]*(?:trekker|klem|knipper|haak|tang|zuiger|lift|rek|schaar|snijder)\w*|"
         r"richt?ijzer\w*|straat(?:makers?)?[\s-]*hamer\w*|stratenmakers?[\s-]*hamer\w*|gereedschap\w*|"
-        r"\w*zaag(?:machine|blad|tafel)?\b|kruiwagen\w*|voeghamer\w*")),
+        r"\w*zaag(?:machine|blad|tafel)?\b|kruiwagen\w*|(?:klinker|ste(?:en|nen))[\s-]?(?:kar|wagen)\b|tegelklopper\w*|tegelsnij\w*|voeghamer\w*")),
     ("machine", re.compile(
         r"\w*maaier\w*|puinbreker\w*|\bbreker\b|trilplaat\w*|\btrilstamper\w*|\w*machine\w*|minigraver\w*|graafmachine\w*|"
         r"shovel\w*|\btractor\w*|\btrekker\b|heftruck\w*|\baanhanger\w*")),
@@ -103,6 +103,9 @@ def lokaal(adv, cfg):
             if STERK.search(rest) or partij:
                 return "door", f"straatstenen naast {naam}"
             return "weg", naam
+    if BETONMERK.search(titel) and not re.search(r"gebakken|klei", f"{titel} {omschrijving}"):
+        return "weg", "merk van betonstenen"
+
     for naam, patroon in ZACHT:
         if patroon.search(titel):
             rest = patroon.sub(" ", titel)
@@ -118,9 +121,6 @@ def lokaal(adv, cfg):
                 return "door", f"{naam}, maar mogelijk ook straatstenen"
             return "weg", naam
 
-    if BETONMERK.search(titel) and not re.search(r"gebakken|klei", f"{titel} {omschrijving}"):
-        return "weg", "merk van betonstenen"
-
     if STERK.search(titel):
         return "door", "straatstenen in titel"
     if in_categorie:
@@ -130,6 +130,12 @@ def lokaal(adv, cfg):
     if STEEN.search(titel) or ONDERGROND.search(titel) or STERK.search(omschrijving):
         return "door", "aanwijzing buiten de categorie"
     return "weg", "geen aanwijzing voor straatstenen"
+
+
+# Alleen gebruikt zonder AI
+BETONSTEEN = re.compile(r"beton(?:nen)?[\s-]*(?:\w+\s+)?(?:\w*klinker|straat|ste(?:en\b|nen\b))")
+GEMENGD = re.compile(r"klinkers?\s*(?:en|\+|&)\s|(?:\ben|\+|&)\s+(?:\w+\s+)?klinkers?\b")
+NIEUW_VAN_WINKEL = re.compile(r"(?:incl\w*|excl\w*|ex)\.?\s*btw|bezorgen door heel|wij leveren|op voorraad|levertijd|showroom")
 
 
 def zonder_ai(adv):
@@ -146,6 +152,21 @@ def zonder_ai(adv):
                  (adv.get("attributes") or []) + (adv.get("extendedAttributes") or [])}
     if {"nieuw", "beton"} <= kenmerken:     # 'Beton' alleen is onbetrouwbaar, samen met 'Nieuw' niet
         return "nieuwe betonstenen"
+    omschrijving = (adv.get("description") or "").lower()
+    alles = f"{titel} {omschrijving}"
+    if "nieuw" in kenmerken and NIEUW_VAN_WINKEL.search(alles):
+        return "nieuwe stenen van een winkel"
+    if "kandla" in titel and "gebruikt" not in alles:
+        return "nieuw natuursteen"
+    if BETONSTEEN.search(alles) and not GEBAKKEN.search(alles) and not GEMENGD.search(alles):
+        return "volgens de tekst betonstenen"
+    if not STERK.search(alles):
+        # Woorden als 'terras' en 'oprit' staan ook bij bijna elke terrastegel
+        rest = re.sub(r"\w*tegels?\b|natuurste\w*|flagstone\w*", " ", titel)
+        if rest != titel and not re.search(r"\bstenen\b|bestrating", rest):
+            return "alleen tegels of natuursteen"
+        if omschrijving and not re.search(r"ste(?:en|nen)\b|bestrating|straatwerk|klinker", alles):
+            return "geen straatstenen genoemd"
     return None
 
 

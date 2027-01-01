@@ -800,7 +800,8 @@ def beoordeel(adv, cfg, status, ai, opslag):
         return False, handelaar, None, ""
     if not label and beoordeling.zonder_ai(adv):
         return False, beoordeling.zonder_ai(adv), None, ""
-    if hints and not label:
+    veel = len(status["verkopers"].get(verkoper(adv)[0], {})) >= 10
+    if not label and (veel or beoordeling.WINKEL.search(tekst(adv))):
         label = "Mogelijk een handelaar"
     if cfg.get("sla_nieuw_over") and "nieuw" in " ".join(
             str(a.get("value", "")) for a in (adv.get("attributes") or []) + (adv.get("extendedAttributes") or [])

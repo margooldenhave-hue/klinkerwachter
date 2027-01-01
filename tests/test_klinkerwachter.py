@@ -166,6 +166,8 @@ def test_bedrijf_en_vaste_adverteerder_niet_uitgesloten():
     ai = NepAI()
     assert kw.beoordeel(adv("Klinkers", "over van een project"), CFG, status, ai, {})[0]
     assert "9 advertenties" in ai.vragen[0]["messages"][0]["content"][-1]["text"]
+    assert kw.beoordeel(adv("Klinkers"), CFG, status, None, {})[3] == ""      # negen advertenties: particulier kan ook
+    status["verkopers"]["77"]["m10"] = 1
     assert kw.beoordeel(adv("Klinkers"), CFG, status, None, {})[3] == "Mogelijk een handelaar"
     be = {"_site": "2dehands.be", "_prefix": "be:", "sellerInformation": {"sellerId": 5, "sellerName": "Peeters Bouw BV"}}
     assert kw.beoordeel(adv("Oude klinkers 200 m2", **be), CFG, nieuwe_status(), ai, {})[0]
@@ -375,3 +377,26 @@ def test_gemiste_advertentie_van_een_paar_dagen_terug():
 def test_belgie_zonder_oppervlakte(titel, tekst, melden):
     a = adv(titel, tekst, TK if "Stokke" not in titel and "Postkaart" not in titel else "overig/x", _site="2dehands.be")
     assert kw.beoordeel(a, CFG, nieuwe_status(), None, {})[0] == melden
+
+
+@pytest.mark.parametrize("titel,tekst,melden", [
+    # Uit de proef met echte advertenties van 1 januari 2027
+    ("Opzoek naar een ervaren stratermaker", "20 m2 bestrating", False),
+    ("gratis tuintegels", "+/- 70m2 aan gebakken klinkers en 10m beton tegels", True),
+    ("Gratis:  200 rode tuintegels 30x30cm", "Ideaal voor wie zijn tuin of terras wil bestraten", False),
+    ("Grindtegels 60x40x6 (100 stuks)", "staan opgestapeld aan begin van oprit", False),
+    ("28 Oudhollandse schellevis terrastegels 50x50", "mooi terras", False),
+    ("stenen", "Mbi betonsteen met kartelrand, 30 m2", False),
+    ("stenen", "ongeveer 30 m2, zelf ophalen", True),
+    ("gratis", "Gratis afhalen grindtegels 50/50 en 40/60", False),
+    ("Gratis af te halen", "", True),
+    ("Gebruikte klinkerkar / stenenwagen", "", False),
+    ("Kunststof rijplaten / schotten", "verharding op straat of in de tuin", False),
+    ("Betonnen klinkers / straatstenen", "gebruikt", False),
+    ("Klinkers en betontegels 30x30", "gratis", True),
+    ("Bakstenen waalformaat 20x10x5 cm - klinkers", "ideaal als klinkers voor terras of oprit, 34M2", True),
+    ("Gebakken klinkers, rijntjes, rijnformaat", "staan in big bags", True),
+    ("Graniet Kasseien + Beton Straatklinkers", "", True)])
+def test_echte_advertenties_zonder_ai(titel, tekst, melden):
+    uitkomst = kw.beoordeel(adv(titel, tekst), CFG, nieuwe_status(), None, {})
+    assert uitkomst[0] == melden, uitkomst[1]
