@@ -38,7 +38,7 @@ ONGEWENST = [
     ("m2480430477", "doe-het-zelf-en-verbouw/gereedschap-handgereedschap", "robuuste stratenmakershamer straathamer", "weg"),
     ("m2448956284", "zakelijke-goederen/machines-en-bouw-overig", "puinbreker aftakas aangedreven", "weg"),
     ("m2480446852", "tuin-en-terras/hand-tuingereedschap", "matom klinkertrekker mtpbl", "weg"),
-    ("m2480487945", TK, "marlux antraciet stenen 20x30 5m2 restant", "ai"),
+    ("m2480487945", TK, "marlux antraciet stenen 20x30 5m2 restant", "weg"),
     ("m2480722022", TK, "matom steentrekker mtpbl", "weg"),
     ("m2480738028", TK, "extra hard gebakken kleiklinkers per m2", "ai"),
     ("m2480772942", TK, "tuinman tuinservice", "weg"),
@@ -63,6 +63,7 @@ GOED = [
     ("m2477961751", TK, "Ongeveer 140 m2 klinkers gratis op te halen", "zelf ontstraten"),
     ("m2467757820", TK, "Oud gebakken dikformaat", "ongeveer 375 m2"),
     ("m2480917251", TK, "Ca 65m2 oud gebakken waaltjes 5 duimers klinkers op pallets", ""),
+    ("m2482358598", TK, "Mooie gebruikte gebakken klinkers", "ideaal voor oprit of terras, moeten nog uitgehaald worden, ca. 110 m2"),
     ("m2479712072", TK, "Oudenallen klinkers dikformaat ca 20m2", "in bigbags en op 1 pallet"),
 ]
 
@@ -326,3 +327,41 @@ def test_ruis_uit_het_logboek(titel):
 @pytest.mark.parametrize("titel,naam", [("Oud gebakken waaltjes", "HEDOWA"), ("Dikformaat rood", "De Klinker Sierbestrating")])
 def test_vaste_handelaren(titel, naam):
     assert not kw.beoordeel(adv(titel, sellerInformation={"sellerId": 5, "sellerName": naam}), CFG, nieuwe_status(), None, {})[0]
+
+
+def test_herplaatste_advertentie_maar_een_keer(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_TOKEN", "x")
+    monkeypatch.setattr(kw.time, "sleep", lambda s: None)
+    verstuurd = []
+    monkeypatch.setattr(kw, "stuur_telegram", lambda tekst, **k: verstuurd.append(tekst))
+    status = nieuwe_status()
+    site = {"naam": "Marktplaats", "basis": "", "prefix": "", "zoekopdrachten": [None]}
+    zelfde = {"m1": adv("50 m2 klinkers", nr="m1"), "m2": adv("50 m2 klinkers", nr="m2")}
+    lager = {"m3": adv("50 m2 klinkers", nr="m3", priceInfo={"priceType": "FIXED", "priceCents": 20000})}
+    for lijst in (zelfde, lager):
+        monkeypatch.setattr(kw, "haal_advertenties", lambda *a, lijst=lijst: (lijst, 0))
+        kw.controle_site(CFG, site, status, False)
+    assert len(verstuurd) == 2      # de herhaling niet, de prijsverlaging wel
+
+
+@pytest.mark.parametrize("titel", ["Tuinbestrating – Scherpe prijzen & complete aanleg!", "Stelcon platen", "schellevis dikformaat",
+                                   "8 grijze stapstenen voor in de tuin", "MBI GeoBasic klinkers antraciet – 400 stuks",
+                                   "Bkk 45 m2 grijs", "Opsluit band 9 stuks grijs"])
+def test_ruis_eind_december(titel):
+    assert not kw.beoordeel(adv(titel), CFG, nieuwe_status(), None, {})[0]
+
+
+@pytest.mark.parametrize("titel", ["Partij BKK klinkers, waaltjes en tegels (gebruikt)", "25m2 oud gebakken waaltjes 5 duimer",
+                                   "Gratis partij grindtegels en klinkers", "Betonklinker & kleiklinker: zwarte klinker"])
+def test_gemengde_partij_blijft(titel):
+    assert kw.beoordeel(adv(titel), CFG, nieuwe_status(), None, {})[0]
+
+
+def test_gemiste_advertentie_van_een_paar_dagen_terug():
+    dag = lambda n: (kw.datetime.now() - kw.timedelta(days=n))
+    tekst = lambda d: f"{d.day} {kw.MAANDEN[d.month - 1]} {d:%y}"
+    # Oeffelt (m2482358598): kenmerk zegt 5 tot 10 m2, de tekst 110 m2
+    oeffelt = dict(omschrijving="Moeten nog uitgehaald worden, ca. 110 m2", attributes=[{"value": "5 tot 10 m²"}])
+    assert kw.beoordeel(adv("Mooie gebruikte gebakken klinkers", date=tekst(dag(3)), **oeffelt), CFG, nieuwe_status(), None, {})[0]
+    assert not kw.is_recent({"date": tekst(dag(30))})
+    assert not kw.is_recent({"date": "iets anders"})

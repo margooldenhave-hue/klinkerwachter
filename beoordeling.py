@@ -38,7 +38,7 @@ HARD = [
     ("gereedschap", re.compile(
         r"(?:klinker|ste(?:en|nen)|tegel|straat|band(?:en)?)s?[\s-]*(?:trekker|klem|knipper|haak|tang|zuiger|lift|rek|schaar|snijder)\w*|"
         r"richt?ijzer\w*|straat(?:makers?)?[\s-]*hamer\w*|stratenmakers?[\s-]*hamer\w*|gereedschap\w*|"
-        r"\w*zaag(?:machine|blad)?\b|kruiwagen\w*|voeghamer\w*")),
+        r"\w*zaag(?:machine|blad|tafel)?\b|kruiwagen\w*|voeghamer\w*")),
     ("machine", re.compile(
         r"\w*maaier\w*|puinbreker\w*|\bbreker\b|trilplaat\w*|\btrilstamper\w*|\w*machine\w*|minigraver\w*|graafmachine\w*|"
         r"shovel\w*|\btractor\w*|\btrekker\b|heftruck\w*|\baanhanger\w*")),
@@ -48,14 +48,14 @@ HARD = [
         r"schrijfschrift|schrijven|\bgroep 3\b|medeklinker\w*|\bletters?\b")),
     ("dienst", re.compile(
         r"tuinman\w*|tuinservice\w*|tuinonderhoud\w*|tuinaanleg\w*|hoveniers?\w*|stratenmaker\w*|straatmaker\w*|"
-        r"bestratingen\b|grondwerk\w*")),
+        r"bestratingen\b|grondwerk\w*|complete aanleg\b|scherpe prijzen\b")),
 ]
 # Zachte groepen: verkeerd materiaal, maar mensen benoemen stenen vaak verkeerd. De omschrijving telt dus mee.
 ZACHT = [
-    ("beton", re.compile(r"(?:\bbkk|\bbss|\bh|\w*beton\w*)[\s-]*klinkers?\b|klinkers?\s+bkk\b|\w*beton\w*|patioblok\w*|stapelblok\w*|muurblok\w*|keerwand\w*|varkensrooster\w*|\broosters?\b|"
+    ("beton", re.compile(r"(?:\bbkk|\bbss|\bh|\w*beton\w*)[\s-]*klinkers?\b|klinkers?\s+bkk\b|\bbkk\b|\bbss\b|\w*beton\w*|patioblok\w*|stapelblok\w*|muurblok\w*|keerwand\w*|varkensrooster\w*|\broosters?\b|"
                          r"kalkzand\w*|koppelst\w*|cobb?(?:le|el)[\s-]?ston\w*|\btrommel\s?stenen|tumbelton\w*|\bl[\s-]?elementen?\b|"
-                         r"palissade\w*|opsluitband\w*|trottoirband\w*|stelconplat\w*")),
-    ("metselsteen", re.compile(r"metselste\w*|gevelste\w*|bakste\w*|steenstrip\w*")),
+                         r"palissade\w*|opsluitband\w*|(?:opsluit|trottoir|stoep)\s?band\w*|stelcon\w*|stapste\w*")),
+    ("metselsteen", re.compile(r"metselste\w*|gevelste\w*|bakste\w*|\w*strips\b|steenstrip\w*")),
     ("natuursteen of vloer", re.compile(r"natuurste\w*|hardste\w*|bourgondische\w*|\bdallen\b|graniet\w*|marmer\w*|plavuiz\w*|"
                                         r"plavuis\w*|flagstone\w*|travertin\w*")),
     ("tegels of los materiaal", re.compile(r"\w*tegels?\b|\bgrind\b|\bsplit\b|\bzand\b")),
@@ -63,6 +63,9 @@ ZACHT = [
 # Categorieën waarin alleen een duidelijke straatsteen in de titel telt
 VREEMDE_CATEGORIE = ("diensten-en-vakmensen", "dieren-en-toebehoren", "zitmaaiers", "tuingereedschap", "gereedschap",
                      "machines-en-bouw", "auto", "vacatures", "kleding", "boeken", "speelgoed")
+
+# Merken en series die alleen van beton worden gemaakt
+BETONMERK = re.compile(r"\b(?:mbi|geobasic|geocolor|geoceramica|schellevis|marlux|kijlstra|stonique|court\s?stone)\b")
 
 DRINGEND = re.compile(
     r"moet(?:en)?\s+(?:\w+\s+){0,3}(?:weg|eruit|leeg)|snel weg|z\.?s\.?m|dringend|spoed|gratis|zelf (?:weg|op|uit|verwijder)\w*|"
@@ -113,6 +116,9 @@ def lokaal(adv, cfg):
             if STERK.search(rest) or STERK.search(omschrijving) or ONDERGROND.search(f"{rest} {omschrijving}"):
                 return "door", f"{naam}, maar mogelijk ook straatstenen"
             return "weg", naam
+
+    if BETONMERK.search(titel) and not re.search(r"gebakken|klei", f"{titel} {omschrijving}"):
+        return "weg", "merk van betonstenen"
 
     if STERK.search(titel):
         return "door", "straatstenen in titel"

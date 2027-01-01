@@ -18,9 +18,11 @@ Omgevingsvariabelen:
 """
 
 import html
+import hashlib
 import json
 import os
 import random
+import re
 import sys
 import time
 import urllib.parse
@@ -48,6 +50,9 @@ PAGINAS_NORMAAL = 5          # max. 150 per zoekwoord; stopt eerder zodra we bij
 PAGINAS_EERSTE_KEER = 8      # bij de eerste keer meer ophalen om handelaren te leren kennen
 VERKOPER_GEHEUGEN_DAGEN = 365
 GEZIEN_GEHEUGEN_DAGEN = 30
+HERPLAATST_GEHEUGEN_DAGEN = 30  # zelfde aanbieder, titel, prijs en tekst onder een nieuw nummer: niet nog eens melden
+RECENT_DAGEN = 7             # oudere advertenties die nu pas opduiken, zijn meestal alleen omhoog geplaatst
+MAANDEN = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"]
 ANKERS = 30                  # zoveel nieuwste advertenties onthouden we per zoekopdracht
 ANKERS_NODIG = 10            # zoveel daarvan moeten we terugzien voordat we stoppen met bladeren
 AFGEWEZEN_GEHEUGEN_DAGEN = 180  # zo lang laten we de AI niet opnieuw naar dezelfde afgewezen advertentie kijken
@@ -84,6 +89,8 @@ def ruim_status_op(status):
     status["gezien"] = {k: v for k, v in status["gezien"].items() if v >= grens_gezien}
     grens_gemeld = nu_ts() - GEMELD_GEHEUGEN_DAGEN * 86400
     status["gemeld"] = {k: v for k, v in status.get("gemeld", {}).items() if v >= grens_gemeld}
+    grens_her = nu_ts() - HERPLAATST_GEHEUGEN_DAGEN * 86400
+    status["herplaatst"] = {k: v for k, v in status.get("herplaatst", {}).items() if v >= grens_her}
     grens_af = nu_ts() - AFGEWEZEN_GEHEUGEN_DAGEN * 86400
     status["afgewezen"] = {k: v for k, v in status.get("afgewezen", {}).items() if v >= grens_af}
     grens_verk = nu_ts() - VERKOPER_GEHEUGEN_DAGEN * 86400
@@ -261,8 +268,19 @@ def te_klein(adv, cfg):
 
 
 def is_recent(adv):
+    """Ook een advertentie die we pas na een paar dagen voor het eerst zien, is nog de moeite waard."""
     d = (adv.get("date") or "").strip().lower()
-    return d in ("vandaag", "gisteren") or d == ""
+    if d in ("vandaag", "gisteren", "eergisteren", ""):
+        return True
+    m = re.match(r"(\d{1,2}) ([a-z]{3})[a-z]*\.? '?(\d{2,4})$", d)
+    if not m or m[2] not in MAANDEN:
+        return False
+    jaar = int(m[3]) + (2000 if len(m[3]) == 2 else 0)
+    try:
+        geplaatst = datetime(jaar, MAANDEN.index(m[2]) + 1, int(m[1]))
+    except ValueError:
+        return False
+    return datetime.now() - geplaatst <= timedelta(days=RECENT_DAGEN)
 
 
 # ---------------------------------------------------------------- Telegram
@@ -707,6 +725,15 @@ def controle(cfg, status, droogtest, ronde=1, ai=None, opslag=None):
 _wacht_op_versturen = {}
 
 
+def afdruk(adv):
+    """Herkent dezelfde advertentie die onder een nieuw nummer opnieuw is geplaatst. Alleen een code, geen tekst."""
+    aanbieder = verkoper(adv)[0]
+    if not aanbieder:
+        return ""
+    inhoud = "|".join([aanbieder, prijs_tekst(adv), " ".join(tekst(adv).split())])
+    return hashlib.sha256(inhoud.encode("utf-8")).hexdigest()[:16]
+
+
 def haal_bytes(url):
     with urllib.request.urlopen(urllib.request.Request(url, headers={**HEADERS, "Accept": "*/*"}), timeout=30) as r:
         return r.read(8_000_000)
@@ -810,6 +837,10 @@ def controle_site(cfg, site, status, droogtest, ai=None, opslag=None):
             continue  # eerste keer: alleen leren, niet melden
         if sleutel in status.setdefault("gemeld", {}) or sleutel in status.setdefault("afgewezen", {}):
             continue
+        code = afdruk(adv)
+        if code and code in status.setdefault("herplaatst", {}):
+            log(f"  overgeslagen (al gemeld onder een ander nummer): {sleutel} {adv.get('title')}")
+            continue
         # Mislukte het versturen net, dan niet opnieuw voor een beoordeling betalen
         melden, reden, oordeel, label = _wacht_op_versturen.pop(sleutel, None) or beoordeel(adv, cfg, status, ai, opslag)
         if not melden:
@@ -819,6 +850,8 @@ def controle_site(cfg, site, status, droogtest, ai=None, opslag=None):
             continue
         log(f"  MELDING {site['naam']} ({reden}): {sleutel} {adv.get('title')}")
         if droogtest:
+            if code:
+                status["herplaatst"][code] = nu_ts()
             print(bericht(adv, oordeel, label), "\n")
         else:
             try:
@@ -826,6 +859,8 @@ def controle_site(cfg, site, status, droogtest, ai=None, opslag=None):
                                knoppen=feedback.knoppen(sleutel) if opslag is not None else None)
                 verstuurd += 1
                 status["gemeld"][sleutel] = nu_ts()
+                if code:
+                    status["herplaatst"][code] = nu_ts()
                 if opslag is not None:
                     opslag[sleutel] = {
                         "gemeld": nu_ts(), "titel": adv.get("title") or "", "aanbieder": verkoper(adv)[1],
