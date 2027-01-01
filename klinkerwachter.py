@@ -25,6 +25,7 @@ import random
 import re
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone, timedelta
@@ -393,9 +394,12 @@ def verwerk_reacties(status, opslag, seconden):
             updates = telegram("getUpdates", wachten=60, offset=status.get("telegram_offset", 0),
                                timeout=max(0, min(rest, 45)), allowed_updates=["callback_query", "message"])
         except Exception as e:
-            log(f"Reacties ophalen mislukt: {type(e).__name__}")
-            time.sleep(max(0, einde - time.time()))
-            return
+            # Meestal een hapering van een tel: snel opnieuw proberen, anders lijken de knoppen minutenlang dood
+            log(f"Reacties ophalen mislukt, nieuwe poging volgt: {type(e).__name__} {getattr(e, 'reason', '')}")
+            if time.time() >= einde:
+                return
+            time.sleep(max(0, min(5, einde - time.time())))
+            continue
         for u in updates:
             status["telegram_offset"] = u["update_id"] + 1
             cb, bericht_in = u.get("callback_query"), u.get("message") or {}
@@ -412,8 +416,12 @@ def verwerk_reacties(status, opslag, seconden):
                     except Exception:
                         pass  # te laat beantwoord; de reactie zelf is al opgeslagen
                     if nieuw:
-                        telegram("editMessageReplyMarkup", chat_id=m["chat"]["id"], message_id=m["message_id"],
-                                 reply_markup=nieuw)
+                        try:
+                            telegram("editMessageReplyMarkup", chat_id=m["chat"]["id"], message_id=m["message_id"],
+                                     reply_markup=nieuw)
+                        except urllib.error.HTTPError as e:
+                            if e.code != 400:   # 400: zelfde knop nog eens ingedrukt, er verandert dan niets
+                                raise
                 elif str((bericht_in.get("chat") or {}).get("id")) == eigen_chat:
                     opdracht = (bericht_in.get("text") or "").split("@")[0].strip()
                     if opdracht == "/overzicht":

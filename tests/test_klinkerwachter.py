@@ -417,3 +417,34 @@ def test_sleutel_alleen_zet_ai_niet_aan(monkeypatch, aan):
     kw.main()
     assert gebruikt == (["AI"] if aan else [None])
     assert CFG["ai_bij_gewone_meldingen"] is False
+
+
+def test_hapering_bij_telegram_wordt_opnieuw_geprobeerd(monkeypatch, tmp_path):
+    klok = [1000.0]
+    monkeypatch.setattr(kw.time, "time", lambda: klok[0])
+    monkeypatch.setattr(kw.time, "sleep", lambda s: klok.__setitem__(0, klok[0] + s))
+    monkeypatch.setattr(kw, "FEEDBACK_PAD", str(tmp_path / "f.enc"))
+    monkeypatch.setenv("TELEGRAM_TOKEN", "x")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "-5")
+    opslag = {"m1": {"gemeld": 1, "titel": "Waaltjes", "reacties": {}}}
+    pogingen = []
+
+    def telegram(methode, **v):
+        if methode == "getUpdates":
+            pogingen.append(klok[0])
+            klok[0] += 1
+            if len(pogingen) == 1:
+                raise kw.urllib.error.URLError("weg")
+            if len(pogingen) == 2:
+                return [{"update_id": 7, "callback_query": {"id": "c", "data": "i|m1", "from": {"id": 3, "first_name": "Robin"},
+                                                            "message": {"message_id": 1, "chat": {"id": -5}}}}]
+            klok[0] += 45
+            return []
+        if methode == "editMessageReplyMarkup":
+            raise kw.urllib.error.HTTPError("", 400, "message is not modified", {}, None)
+
+    monkeypatch.setattr(kw, "telegram", telegram)
+    status = {}
+    kw.verwerk_reacties(status, opslag, 120)
+    assert pogingen[1] - pogingen[0] <= 6
+    assert opslag["m1"]["reacties"]["3"]["oordeel"] == "interessant" and status["telegram_offset"] == 8
