@@ -19,6 +19,9 @@ jobs:
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Een ronde kan lang in de wacht staan: neem de nieuwste status, niet die van het moment van aanvragen
+          ref: ${{ github.ref_name }}
 
       - uses: actions/setup-python@v5
         with:
