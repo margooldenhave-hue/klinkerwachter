@@ -867,7 +867,7 @@ def controle_site(cfg, site, status, droogtest, ai=None, opslag=None):
                         "prijs": prijs_tekst(adv), "m2": oordeel["m2"] if oordeel else None,
                         "ai": oordeel["oordeel"] if oordeel else "", "omschrijving": (adv.get("description") or "")[:3000],
                         "link": adv.get("_basis", BASIS_URL) + adv.get("vipUrl", ""), "reacties": {}}
-                time.sleep(1)
+                time.sleep(3.2)  # Telegram staat in een groep 20 berichten per minuut toe
             except Exception as e:
                 log(f"  Versturen mislukt: {e}")
                 del status["gezien"][sleutel]  # volgende keer opnieuw proberen
