@@ -262,8 +262,6 @@ def te_klein(adv, cfg):
             pass
     if getallen and max(getallen) < minimaal:
         return f"maar {max(getallen):g} m²"
-    if be_site and not getallen:
-        return f"geen oppervlakte vermeld (minimaal {minimaal} m² voor Belgie)"
     return None
 
 

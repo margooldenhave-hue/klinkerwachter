@@ -21,9 +21,9 @@ MAX_FOTO_BYTES = 3_000_000
 STERK = re.compile(
     r"klinker(?:s|tjes)?\b|kleiklinker|waa?lt?jes|waalformaat|dikformaa?t|dik formaat|keiformaat|kei formaat|"
     r"\bwaal\b|duimers?\b|kassei|kinderkop|straatste(?:en|nen)|straatklinker|boerenklinker|gebakken")
-# Woorden waaruit blijkt dat het om een ondergrond gaat die weg kan
 # Bij beton is het woord klinkers in de omschrijving niet genoeg: dan moet er iets op gebakken stenen wijzen
 GEBAKKEN = re.compile(r"gebakken|waa?lt?jes|waalformaat|dikformaa?t|keiformaat|kleiklinker|duimers?\b|kassei|kinderkop")
+# Woorden waaruit blijkt dat het om een ondergrond gaat die weg kan
 ONDERGROND = re.compile(r"\boprit|\berf\b|\bterras(?:sen)?\b|bestrating|straatwerk|uitbreken|opbreken|opgebroken|tuinpad")
 STEEN = re.compile(r"ste(?:en|nen)\b|bestrating|tegels?\b|\bpuin\b")
 
@@ -31,7 +31,8 @@ STEEN = re.compile(r"ste(?:en|nen)\b|bestrating|tegels?\b|\bpuin\b")
 ALTIJD_WEG = re.compile(
     r"\bgezocht\b|\bgevraagd\b|\bik zoek\b|\bwij zoeken\b|\bwij kopen\b|\binkoop\b|\bin(?:koop)?\s*-?\s*en\s+verkoop\b|"
     r"\bwie heeft\b|\bop zoek naar\b|\bte huur\b|verhuur|"
-    r"schrijfschrift|medeklinker|fugensanierung|neu verfugen|fabrieksprij")
+    r"schrijfschrift|medeklinker|fugensanierung|neu verfugen|fabrieksprij|postkaart|prentbriefkaart|wandbord|putdeksel|vuurvaste?\b|muurdekste|"
+    r"^(?!.*(?:partij|vrij|\bover\b|\d\s*m2)).*(?:\w*werken\b|aanbrengen\b)")
 
 # Harde groepen: ander product. Alleen als er daarnaast nog straatstenen in de titel staan, gaat de AI kijken.
 HARD = [
@@ -48,7 +49,7 @@ HARD = [
         r"schrijfschrift|schrijven|\bgroep 3\b|medeklinker\w*|\bletters?\b")),
     ("dienst", re.compile(
         r"tuinman\w*|tuinservice\w*|tuinonderhoud\w*|tuinaanleg\w*|hoveniers?\w*|stratenmaker\w*|straatmaker\w*|"
-        r"bestratingen\b|grondwerk\w*|complete aanleg\b|scherpe prijzen\b")),
+        r"bestratingen\b|grondwerk\w*|paysagiste\b|complete aanleg\b|scherpe prijzen\b")),
 ]
 # Zachte groepen: verkeerd materiaal, maar mensen benoemen stenen vaak verkeerd. De omschrijving telt dus mee.
 ZACHT = [
@@ -137,6 +138,10 @@ def zonder_ai(adv):
     if (re.search(r"(?<!als )\bnieuwe?\b(?!\s+(?:oprit|terras|tuin|huis|bestrating))", titel)
             and not re.search(r"\boude?\b|gebruikt|vrijgekomen", titel)):
         return "nieuwe stenen"
+    # Belgische zoekresultaten gaan over heel de site: zonder oppervlakte telt alleen een steen in de titel
+    if adv.get("_site") == "2dehands.be" and not re.search(r"\d\s*(?:m\s?2\b|m²|vierkante)", tekst_van(adv)) \
+            and not (STERK.search(titel) or STEEN.search(titel)):
+        return "Belgie: geen oppervlakte en geen straatstenen in de titel"
     kenmerken = {str(a.get("value", "")).strip().lower() for a in
                  (adv.get("attributes") or []) + (adv.get("extendedAttributes") or [])}
     if {"nieuw", "beton"} <= kenmerken:     # 'Beton' alleen is onbetrouwbaar, samen met 'Nieuw' niet

@@ -365,3 +365,13 @@ def test_gemiste_advertentie_van_een_paar_dagen_terug():
     assert kw.beoordeel(adv("Mooie gebruikte gebakken klinkers", date=tekst(dag(3)), **oeffelt), CFG, nieuwe_status(), None, {})[0]
     assert not kw.is_recent({"date": tekst(dag(30))})
     assert not kw.is_recent({"date": "iets anders"})
+
+
+@pytest.mark.parametrize("titel,tekst,melden", [("Kasseien gratis", "", True), ("Belgische porfier kasseien", "", True),
+                                                ("Oude klinkers", "ongeveer 150 m2", True), ("Oude klinkers", "ongeveer 40 m2", False),
+                                                ("Stokke Xplory kinderwagen", "rijdt fijn op kasseien", False),
+                                                ("Postkaart Mechelen oude huizen poortje kasseien", "", False),
+                                                ("SDV Grond - en Afbraakwerken, klinkers", "", False)])
+def test_belgie_zonder_oppervlakte(titel, tekst, melden):
+    a = adv(titel, tekst, TK if "Stokke" not in titel and "Postkaart" not in titel else "overig/x", _site="2dehands.be")
+    assert kw.beoordeel(a, CFG, nieuwe_status(), None, {})[0] == melden
