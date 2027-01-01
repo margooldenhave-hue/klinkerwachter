@@ -252,6 +252,7 @@
     "Klinkerhof.nl",
     "Gebruiktebestratingverkopen.nl"
   ],
+  "ai_bij_gewone_meldingen": false,
   "ai_maximaal_per_dag": 300,
   "_uitleg_ai": "Rem op de kosten: na dit aantal AI-beoordelingen per dag komen advertenties door met een label.",
   "_uitleg_handelaren": "Alleen echte stenenhandelaren, groothandels en concurrenten. Stratenmakers, hoveniers en aannemers horen hier niet: die beoordeelt de AI."

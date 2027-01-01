@@ -76,6 +76,7 @@ Open `config.json` op GitHub en klik op het potloodje:
 | Een handelaar die toch doorkomt blokkeren | naam toevoegen aan `handelaren_namen` (exact zoals op Marktplaats) |
 | Een woord altijd overslaan (spaarzaam gebruiken) | `altijd_overslaan_als_titel_bevat` |
 | Vanaf hoeveel advertenties iemand mogelijk handelaar is | `max_advertenties_per_verkoper` (standaard 2) |
+| AI laten meebeslissen over de gewone meldingen | `ai_bij_gewone_meldingen` (standaard `false`: ook met een sleutel verandert er niets) |
 | Rem op de AI-kosten | `ai_maximaal_per_dag` (standaard 300) |
 
 ## Pauzeren of stoppen

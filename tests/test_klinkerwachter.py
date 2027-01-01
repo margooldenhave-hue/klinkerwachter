@@ -400,3 +400,20 @@ def test_belgie_zonder_oppervlakte(titel, tekst, melden):
 def test_echte_advertenties_zonder_ai(titel, tekst, melden):
     uitkomst = kw.beoordeel(adv(titel, tekst), CFG, nieuwe_status(), None, {})
     assert uitkomst[0] == melden, uitkomst[1]
+
+
+@pytest.mark.parametrize("aan", [False, True])
+def test_sleutel_alleen_zet_ai_niet_aan(monkeypatch, aan):
+    gebruikt = []
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    monkeypatch.setenv("LOOP_MINUTEN", "0")
+    monkeypatch.setenv("DROOGTEST", "1")
+    monkeypatch.setattr(kw, "laad_json", lambda pad, std: {**CFG, "ai_bij_gewone_meldingen": aan} if pad == kw.CONFIG_PAD else nieuwe_status())
+    monkeypatch.setattr(kw, "bewaar_json", lambda *a: None)
+    monkeypatch.setattr(kw, "start_ai", lambda: "AI")
+    for naam in ("tenderned_controle", "bekendmakingen_controle"):
+        monkeypatch.setattr(kw, naam, lambda *a: None)
+    monkeypatch.setattr(kw, "controle", lambda cfg, status, droog, ronde, ai, opslag: gebruikt.append(ai) or 0)
+    kw.main()
+    assert gebruikt == (["AI"] if aan else [None])
+    assert CFG["ai_bij_gewone_meldingen"] is False

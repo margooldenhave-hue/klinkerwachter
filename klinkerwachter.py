@@ -920,7 +920,8 @@ def main():
     looptijd = float(os.environ.get("LOOP_MINUTEN", "0")) * 60   # 0 = een enkele controle
     pauze = int(os.environ.get("PAUZE_SECONDEN", "120"))
     start = time.time()
-    ai = start_ai()
+    # Een sleutel alleen mag de gewone meldingen niet veranderen: dat moet ook in config.json bewust aan staan
+    ai = start_ai() if cfg.get("ai_bij_gewone_meldingen", False) else None
     opslag = start_opslag(droogtest)
 
     rondes = fouten_rondes = 0
