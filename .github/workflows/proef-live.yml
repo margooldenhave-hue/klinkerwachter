@@ -1,0 +1,34 @@
+name: Proef zonder versturen
+on:
+  push:
+    branches: [proef-live]
+permissions:
+  contents: read
+jobs:
+  proef:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet -r requirements.txt
+      - name: Laatste dag opnieuw beoordelen
+        run: |
+          python - <<'P'
+          import json, time
+          s = json.load(open("status.json"))
+          grens = time.time() - 26 * 3600
+          weg = {k for k, t in s["gezien"].items() if t > grens}
+          s["gezien"] = {k: t for k, t in s["gezien"].items() if k not in weg}
+          s["gemeld"] = {k: t for k, t in s.get("gemeld", {}).items() if k not in weg}
+          s["herplaatst"] = {}
+          s["ankers"] = {}
+          json.dump(s, open("status.json", "w"))
+          print(len(weg), "opnieuw")
+          P
+      - name: Proefronde, verstuurt niets
+        env:
+          DROOGTEST: "1"
+        run: python klinkerwachter.py
