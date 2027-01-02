@@ -241,7 +241,7 @@
     ]
   },
   "zoekwoorden_elke_n_rondes": 5,
-  "minimaal_m2": 5,
+  "minimaal_m2": 20,
   "sla_nieuw_over": false,
   "_uitleg_nieuw": "Op true zetten om advertenties met conditie 'Nieuw' over te slaan. Staat uit, omdat particulieren gebruikte stenen soms als nieuw aanbieden.",
   "_uitleg_verkoper": "Wie in een jaar meer advertenties in Tegels en Klinkers plaatst dan 'max_advertenties_per_verkoper', is mogelijk een handelaar. Dat is nooit genoeg om af te wijzen: de AI weegt het mee.",

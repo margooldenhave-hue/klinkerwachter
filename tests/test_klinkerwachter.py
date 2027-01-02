@@ -448,3 +448,9 @@ def test_hapering_bij_telegram_wordt_opnieuw_geprobeerd(monkeypatch, tmp_path):
     kw.verwerk_reacties(status, opslag, 120)
     assert pogingen[1] - pogingen[0] <= 6
     assert opslag["m1"]["reacties"]["3"]["oordeel"] == "interessant" and status["telegram_offset"] == 8
+
+
+@pytest.mark.parametrize("titel,tekst,melden", [("Gebakken klinkers", "ca. 20 m2", True), ("Gebakken klinkers", "19 m2", False),
+                                                ("Gebakken klinkers", "", True), ("Waaltjes", "8 m2 rood en 15 m2 bruin, samen 23 m2", True)])
+def test_ondergrens_20_m2_alleen_bij_vermelde_oppervlakte(titel, tekst, melden):
+    assert kw.beoordeel(adv(titel, tekst), CFG, nieuwe_status(), None, {})[0] == melden
