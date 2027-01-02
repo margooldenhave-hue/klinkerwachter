@@ -14,7 +14,7 @@ import json
 import os
 import time
 
-from beoordeling import REDENEN
+from beoordeling import REDEN_KNOPPEN, REDENEN
 
 BEWAAR_DAGEN_REACTIE = 730
 BEWAAR_DAGEN_ZONDER = 60
@@ -65,7 +65,8 @@ def bewaar(pad, token, data):
 def knoppen(sleutel, reacties=None, redenen=False):
     """De twee knoppen blijven altijd staan, met de namen erbij, zodat Margo en Robin allebei kunnen reageren."""
     if redenen:
-        rijen = [[(r.capitalize(), f"r|{sleutel}|{i}")] for i, r in enumerate(REDENEN)] + [[("↩️ Zonder reden", f"t|{sleutel}")]]
+        los = [(r.capitalize(), f"r|{sleutel}|{REDENEN.index(r)}") for r in REDEN_KNOPPEN]
+        rijen = [los[i:i + 2] for i in range(0, len(los), 2)] + [[("↩️ Zonder reden", f"t|{sleutel}")]]
     else:
         def tekst(teken, oordeel):
             wie = [r["door"] + (f" ({r['reden']})" if r["reden"] else "") for r in (reacties or {}).values()
