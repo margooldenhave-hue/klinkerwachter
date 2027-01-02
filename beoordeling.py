@@ -138,6 +138,19 @@ GEMENGD = re.compile(r"klinkers?\s*(?:en|\+|&)\s|(?:\ben|\+|&)\s+(?:\w+\s+)?klin
 NIEUW_VAN_WINKEL = re.compile(r"(?:incl\w*|excl\w*|ex)\.?\s*btw|bezorgen door heel|wij leveren|op voorraad|levertijd|showroom")
 
 
+BUITEN_CATEGORIE = ("tuin-en-terras", "doe-het-zelf", "zakelijke-goederen", "diversen", "diensten-en-vakmensen")
+ANDER_STEENWERK = re.compile(r"cobb?(?:le|el)s?[\s-]?(?:ston|sten)\w*|trommelste\w*|wildverband|zwerfkei\w*|\bh[\s-]klinker|morssinkhof|excluton|"
+                             r"\bbeton\b.{0,25}\d+\s*m2")
+RANDEN = re.compile(r"(?:opsluit|trottoir|stoep)\s?band\w*|palissade\w*")
+TEGELS = re.compile(r"\w*tegels?\b")
+# Woorden die op gebakken, oude of natuurstenen straatstenen wijzen
+HERKENBAAR = re.compile(GEBAKKEN.pattern + r"|\boude?\b|antiek|klei|ijssel|rijnformaat|geeltjes")
+
+
+def materiaal_bekend(adv):
+    return bool(HERKENBAAR.search(tekst_van(adv)))
+
+
 def zonder_ai(adv):
     """Extra regels zolang er geen AI-sleutel is. Geeft een reden om over te slaan, of None."""
     titel = titel_van(adv)
@@ -158,6 +171,19 @@ def zonder_ai(adv):
         return "nieuwe stenen van een winkel"
     if "kandla" in titel and "gebruikt" not in alles:
         return "nieuw natuursteen"
+    pad = (adv.get("vipUrl") or "").lower()
+    if adv.get("categoryId") != 280 and (not any(c in pad for c in BUITEN_CATEGORIE)
+                                         or not (STERK.search(titel) or STEEN.search(titel) or ONDERGROND.search(titel))):
+        return "ander product (straatstenen hooguit terloops genoemd)"
+    gebakken = GEBAKKEN.search(alles)
+    if RANDEN.search(titel) and not STERK.search(titel):
+        return "alleen opsluitbanden of palissades"
+    if ANDER_STEENWERK.search(alles) and not gebakken:
+        return "volgens de tekst beton of keien"
+    if re.search(r"betonn?en\s+(?:\w+\s+)?(?:\w*klinkers|waaltjes)", titel) and not re.search(r"gebakken|klei", alles):
+        return "betonklinkers"
+    if TEGELS.search(titel) and not gebakken:
+        return "tegels, met klinkers waarvan niets op gebakken wijst"
     if BETONSTEEN.search(alles) and not GEBAKKEN.search(alles) and not GEMENGD.search(alles):
         return "volgens de tekst betonstenen"
     if not STERK.search(alles):

@@ -354,7 +354,7 @@ def test_ruis_eind_december(titel):
 
 
 @pytest.mark.parametrize("titel", ["Partij BKK klinkers, waaltjes en tegels (gebruikt)", "25m2 oud gebakken waaltjes 5 duimer",
-                                   "Gratis partij grindtegels en klinkers", "Betonklinker & kleiklinker: zwarte klinker"])
+                                   "Betonklinker & kleiklinker: zwarte klinker"])
 def test_gemengde_partij_blijft(titel):
     assert kw.beoordeel(adv(titel), CFG, nieuwe_status(), None, {})[0]
 
@@ -393,7 +393,17 @@ def test_belgie_zonder_oppervlakte(titel, tekst, melden):
     ("Gebruikte klinkerkar / stenenwagen", "", False),
     ("Kunststof rijplaten / schotten", "verharding op straat of in de tuin", False),
     ("Betonnen klinkers / straatstenen", "gebruikt", False),
-    ("Klinkers en betontegels 30x30", "gratis", True),
+    ("Klinkers en betontegels 30x30", "gratis", False),      # alle vijf zulke partijen wees Margo af
+    ("Waaltjes en betontegels", "", True),
+    ("Circa 20 meter opsluitband", "Tevens waaltjes bij mijn andere advertenties", False),
+    ("Klinkers cobbelstones 35 m2 GRATIS OPHALEN", "", False),
+    ("Klinkers te koop", "H klinkers van morssinkhof infra", False),
+    ("Gebakken klinkers en twee trommelstenen", "", True),
+    ("Gratis mooie rode klinkers, 242 stuks.", "oprit", False),
+    ("Oude klinkers", "2.500 stuks", True),
+    ("Oude gebakken klinkers. 7 tot 8 mtr.", "", False),
+    ("Klinkers 55 meter", "gratis", True),
+    ("17 betonnen tegels en oude gebakken klinkers", "17 stuks tegels", True),
     ("Bakstenen waalformaat 20x10x5 cm - klinkers", "ideaal als klinkers voor terras of oprit, 34M2", True),
     ("Gebakken klinkers, rijntjes, rijnformaat", "staan in big bags", True),
     ("Graniet Kasseien + Beton Straatklinkers", "", True)])
@@ -454,3 +464,31 @@ def test_hapering_bij_telegram_wordt_opnieuw_geprobeerd(monkeypatch, tmp_path):
                                                 ("Gebakken klinkers", "", True), ("Waaltjes", "8 m2 rood en 15 m2 bruin, samen 23 m2", True)])
 def test_ondergrens_20_m2_alleen_bij_vermelde_oppervlakte(titel, tekst, melden):
     assert kw.beoordeel(adv(titel, tekst), CFG, nieuwe_status(), None, {})[0] == melden
+
+
+@pytest.fixture(autouse=True)
+def geen_internet(monkeypatch):
+    def dicht(url):
+        raise OSError("geen internet in de test")
+    monkeypatch.setattr(kw, "haal_bytes", dicht)
+
+
+def test_hele_tekst_telt_mee(monkeypatch):
+    begin = "Partij klinkers aangeboden vanwege het opnieuw aanleggen van de tuin en de oprit, alles netjes gestapeld. " * 2
+    for rest, melden in (("Het zijn betonklinkers.", False), ("In totaal 9 m2.", False), ("In totaal 60 m2 gebakken.", True)):
+        pagina = '{"description":' + json.dumps(begin + rest) + "}"
+        monkeypatch.setattr(kw, "haal_bytes", lambda url, p=pagina: p.encode())
+        monkeypatch.setattr(kw.time, "sleep", lambda s: None)
+        a = adv("Klinkers", begin.strip())
+        assert kw.beoordeel(a, CFG, nieuwe_status(), None, {})[0] == melden
+    monkeypatch.setattr(kw, "haal_bytes", lambda url: 1 / 0)
+    assert kw.beoordeel(adv("Klinkers", begin), CFG, nieuwe_status(), None, {})[0]      # storing: gewoon melden
+
+
+@pytest.mark.parametrize("pad,titel,tekst,melden", [
+    ("fietsen-en-brommers/scooters", "Gilera runner 50cc", "gevallen op natte klinkers", False),
+    ("boeken/schoolboeken", "Klinkers - schrijfmethode", "", False),
+    ("tuin-en-terras/grind-keien-en-split", "Grote kasseien", "", True),
+    ("doe-het-zelf-en-verbouw/metselstenen", "Partij oude straatstenen", "", True)])
+def test_buiten_de_categorie(pad, titel, tekst, melden):
+    assert kw.beoordeel(adv(titel, tekst, pad), CFG, nieuwe_status(), None, {})[0] == melden

@@ -261,6 +261,18 @@ def te_klein(adv, cfg):
             getallen.append(float(g.replace(".", "").replace(",", ".")) if g.count(".") and len(g.split(".")[-1]) == 3 else float(g.replace(",", ".")))
         except ValueError:
             pass
+    if not getallen and not be_site:
+        titel = (adv.get("title") or "").lower()
+        # "7 tot 8 mtr" klinkers is in de praktijk vierkante meter
+        meters = [float(g.replace(",", ".")) for g in re.findall(r"(\d+(?:[.,]\d+)?)\s*(?:mtr|meter)\b", titel)]
+        if meters and re.search(r"klinkers|waaltjes|formaat|formaten", titel) and "band" not in titel:
+            getallen = meters
+        # Van straatklinkers gaan er minstens 40 in een m2: minder dan 800 stuks is dus nooit 20 m2
+        stuks = [int(a.replace(".", "")) for a in re.findall(
+            r"(\d{1,3}(?:\.\d{3})+|\d{2,5})\s*(?:stuks|st\b|klinkers\b|waaltjes\b)", tekst(adv))]
+        if not getallen and stuks and sum(stuks) < 40 * minimaal and re.search(r"klinkers|waaltjes", tekst(adv)) \
+                and not re.search(r"kassei|kinderkop(?!jes)|tegel|pallet|big\s?bag|m3|kuub", tekst(adv)):
+            return f"maar {sum(stuks)} stuks"
     if getallen and max(getallen) < minimaal:
         return f"maar {max(getallen):g} m²"
     return None
@@ -745,6 +757,20 @@ def haal_bytes(url):
         return r.read(8_000_000)
 
 
+def lees_hele_advertentie(adv):
+    """Vult de omschrijving aan vanaf de advertentiepagina. Lukt dat niet, dan gaan we door met het begin."""
+    kort = adv.get("description") or ""
+    if len(kort) < 150:
+        return False
+    try:
+        pagina = haal_bytes(adv.get("_basis", BASIS_URL) + adv.get("vipUrl", "")).decode("utf-8", "replace")
+        adv["description"] = beoordeling.volledige_omschrijving(pagina, kort)
+        time.sleep(random.uniform(0.8, 1.6))
+    except Exception as e:
+        log(f"  Hele advertentie ophalen mislukt: {type(e).__name__}")
+    return len(adv["description"]) > len(kort) + 10
+
+
 def beoordeel(adv, cfg, status, ai, opslag):
     """Geeft (melden, reden voor het logboek, oordeel van de AI of None, label voor in de melding)."""
     stap1, reden = beoordeling.lokaal(adv, cfg)
@@ -806,8 +832,13 @@ def beoordeel(adv, cfg, status, ai, opslag):
                 label = "Niet door AI bekeken (storing)"
     if handelaar:
         return False, handelaar, None, ""
-    if not label and beoordeling.zonder_ai(adv):
-        return False, beoordeling.zonder_ai(adv), None, ""
+    if not label:
+        reden_weg = beoordeling.zonder_ai(adv)
+        if not reden_weg and lees_hele_advertentie(adv):
+            # De zoekresultaten geven maar het begin van de tekst; materiaal en m2 staan vaak verderop
+            reden_weg = te_klein(adv, cfg) or beoordeling.zonder_ai(adv)
+        if reden_weg:
+            return False, reden_weg, None, ""
     veel = len(status["verkopers"].get(verkoper(adv)[0], {})) >= 10
     if not label and (veel or beoordeling.WINKEL.search(tekst(adv))):
         label = "Mogelijk een handelaar"
