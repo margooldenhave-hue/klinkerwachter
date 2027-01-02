@@ -186,7 +186,7 @@ def haal_advertenties(cfg, site, paginas, ankers=None):
 # ---------------------------------------------------------------- filters
 
 def tekst(adv):
-    return f"{adv.get('title', '')} {adv.get('description', '')}".lower()
+    return beoordeling.spelling(f"{adv.get('title', '')} {adv.get('description', '')}")
 
 
 def verkoper(adv):

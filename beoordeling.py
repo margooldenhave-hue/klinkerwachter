@@ -74,17 +74,25 @@ DRINGEND = re.compile(
 WINKEL = re.compile(r"openingstijden|showroom|ex\.?\s*btw|excl\.?\s*btw|op voorraad|voorradig|levertijd|per pallet leverbaar")
 
 
+# Verkeerd gespelde kinderkoppen ("kinker koppen", "kinder koppen"). Niet "kinder kopjes" (servies) of "kinder koptelefoon".
+KINDERKOP_TYPFOUT = re.compile(r"\b(?:kinder[\s-]+(?=koppen\b)|(?:kinker|kinkel|kidner|kindr|kinde|kinden|kiner)[\s-]*(?=kop(?:pen|jes)\b))")
+
+
+def spelling(s):
+    return KINDERKOP_TYPFOUT.sub("kinder", (s or "").lower())
+
+
 def titel_van(adv):
-    return (adv.get("title") or "").lower()
+    return spelling(adv.get("title"))
 
 
 def tekst_van(adv):
-    return f"{adv.get('title') or ''} {adv.get('description') or ''}".lower()
+    return spelling(f"{adv.get('title') or ''} {adv.get('description') or ''}")
 
 
 def lokaal(adv, cfg):
     """('weg', reden) of ('door', reden). Kijkt naar het product in de titel, niet naar losse woorden."""
-    titel, omschrijving = titel_van(adv), (adv.get("description") or "").lower()
+    titel, omschrijving = titel_van(adv), spelling(adv.get("description"))
     pad = (adv.get("vipUrl") or "").lower()
     in_categorie = adv.get("categoryId") == cfg.get("categorie_tegels_en_klinkers_id", 280)
 

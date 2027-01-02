@@ -509,3 +509,10 @@ def test_onbekend_materiaal_komt_stil_binnen(monkeypatch):
     monkeypatch.setattr(kw, "haal_advertenties", lambda *a: ({"m1": adv("Gratis klinkers", nr="m1"), "m2": adv("Oude waaltjes", nr="m2")}, 0))
     kw.controle_site(CFG, site, {**nieuwe_status(), "sites_geleerd": ["Marktplaats|categorie"]}, False)
     assert sorted(verstuurd, reverse=True) == [(True, True), (False, False)]
+
+
+@pytest.mark.parametrize("titel, door", [("Big bag kinker koppen", True), ("Kinder koppen gratis", True), ("Kinkerkopjes", True),
+                                         ("Kinder koptelefoon", False), ("Kinder kopjes servies", False)])
+def test_verkeerd_gespelde_kinderkoppen(titel, door):
+    a = adv(titel, "Gratis op te halen")
+    assert kw.beoordeel(a, CFG, nieuwe_status(), None, {})[0] is door
