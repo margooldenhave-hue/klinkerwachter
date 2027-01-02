@@ -184,6 +184,8 @@ def zonder_ai(adv):
         return "betonklinkers"
     if TEGELS.search(titel) and not gebakken:
         return "tegels, met klinkers waarvan niets op gebakken wijst"
+    if re.search(r"betonnen\s+(?:\w+\s?)?tegels|betontegels", alles) and not STERK.search(alles):
+        return "betontegels"
     if BETONSTEEN.search(alles) and not GEBAKKEN.search(alles) and not GEMENGD.search(alles):
         return "volgens de tekst betonstenen"
     if not STERK.search(alles):
@@ -219,6 +221,9 @@ def volledige_omschrijving(pagina, begin):
         s = re.sub(r"<[^>]+>", " ", html.unescape(s))
         return re.sub(r"\s+", " ", s).strip()
 
+    blok = re.search(r'data-collapsable="description"[^>]*>(.*?)</div>', pagina, re.S)
+    if blok and len(kaal(blok[1])) >= len(kaal(begin or "")) - 10:
+        return kaal(blok[1])[:6000]
     kort = kaal(begin or "").rstrip(".… ")
     sleutel = kort[:40].lower()
     if len(sleutel) < 10:
@@ -255,7 +260,12 @@ def foto_blok(data):
 # ---------------------------------------------------------------- AI
 
 REDENEN = ["verkeerd materiaal", "stenenhandelaar of concurrent", "te kleine partij", "te duur", "te ver weg",
-           "onvoldoende kwaliteit", "gereedschap, machine of dienst", "overig"]
+           "onvoldoende kwaliteit", "gereedschap, machine of dienst", "overig",
+           "beton", "tegels", "natuursteen", "nieuwe stenen", "geen stenen"]
+# Volgorde van de knoppen. "Verkeerd materiaal" is vervangen door preciezere redenen, maar blijft geldig voor oude reacties.
+# Nieuwe redenen altijd achteraan in REDENEN zetten: de knoppen onder oude meldingen verwijzen naar het volgnummer.
+REDEN_KNOPPEN = ["beton", "tegels", "natuursteen", "nieuwe stenen", "geen stenen", "te kleine partij", "te duur", "te ver weg",
+                 "onvoldoende kwaliteit", "stenenhandelaar of concurrent", "overig"]
 
 SCHEMA = {
     "type": "object",

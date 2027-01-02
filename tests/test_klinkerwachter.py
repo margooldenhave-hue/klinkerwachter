@@ -166,7 +166,7 @@ def test_bedrijf_en_vaste_adverteerder_niet_uitgesloten():
     ai = NepAI()
     assert kw.beoordeel(adv("Klinkers", "over van een project"), CFG, status, ai, {})[0]
     assert "9 advertenties" in ai.vragen[0]["messages"][0]["content"][-1]["text"]
-    assert kw.beoordeel(adv("Klinkers"), CFG, status, None, {})[3] == ""      # negen advertenties: particulier kan ook
+    assert kw.beoordeel(adv("Oude waaltjes"), CFG, status, None, {})[3] == ""      # negen advertenties: particulier kan ook
     status["verkopers"]["77"]["m10"] = 1
     assert kw.beoordeel(adv("Klinkers"), CFG, status, None, {})[3] == "Mogelijk een handelaar"
     be = {"_site": "2dehands.be", "_prefix": "be:", "sellerInformation": {"sellerId": 5, "sellerName": "Peeters Bouw BV"}}
@@ -234,7 +234,7 @@ def test_melding():
 
 def test_geen_dubbele_melding_na_omhoogplaatsen(monkeypatch):
     verstuurd = []
-    monkeypatch.setattr(kw, "stuur_telegram", lambda t, chat=None, knoppen=None: verstuurd.append(knoppen))
+    monkeypatch.setattr(kw, "stuur_telegram", lambda t, chat=None, knoppen=None, stil=False: verstuurd.append(knoppen))
     monkeypatch.setattr(kw, "haal_advertenties", lambda *a: ({"m9": adv("Oude klinkers")}, 0))
     status, opslag = nieuwe_status(), {}
     status["sites_geleerd"] = ["Marktplaats|categorie"]
@@ -254,7 +254,11 @@ def test_knoppen_opslag_en_overzicht(tmp_path):
     data, pad = {"m9": melding(), "m8": melding()}, str(tmp_path / "f.enc")
     wie, margo = {"from": {"id": 1, "first_name": "Robin"}}, {"from": {"id": 2, "first_name": "Margo"}}
     toetsen, _ = feedback.verwerk_knop(data, {"data": "n|m9", **wie})
-    assert len(toetsen["inline_keyboard"]) == len(beoordeling.REDENEN) + 1
+    knoppen = [k for rij in toetsen["inline_keyboard"] for k in rij]
+    assert len(knoppen) == len(beoordeling.REDEN_KNOPPEN) + 1
+    assert all(len(k["callback_data"]) <= 64 for k in knoppen)
+    assert beoordeling.REDENEN[:8] == ["verkeerd materiaal", "stenenhandelaar of concurrent", "te kleine partij", "te duur", "te ver weg",
+                                       "onvoldoende kwaliteit", "gereedschap, machine of dienst", "overig"]
     assert all(len(k["callback_data"].encode()) <= 64 for rij in toetsen["inline_keyboard"] for k in rij)
     feedback.verwerk_knop(data, {"data": "r|m9|3", **wie})
     toetsen, _ = feedback.verwerk_knop(data, {"data": "i|m9", **margo})
@@ -476,7 +480,8 @@ def geen_internet(monkeypatch):
 def test_hele_tekst_telt_mee(monkeypatch):
     begin = "Partij klinkers aangeboden vanwege het opnieuw aanleggen van de tuin en de oprit, alles netjes gestapeld. " * 2
     for rest, melden in (("Het zijn betonklinkers.", False), ("In totaal 9 m2.", False), ("In totaal 60 m2 gebakken.", True)):
-        pagina = '{"description":' + json.dumps(begin + rest) + "}"
+        pagina = (f'<meta content="{begin[:200]}"/><div class="x"><div data-collapsable="description">{begin}<br />'
+                  f"<br />{rest}</div></div>")
         monkeypatch.setattr(kw, "haal_bytes", lambda url, p=pagina: p.encode())
         monkeypatch.setattr(kw.time, "sleep", lambda s: None)
         a = adv("Klinkers", begin.strip())
@@ -492,3 +497,15 @@ def test_hele_tekst_telt_mee(monkeypatch):
     ("doe-het-zelf-en-verbouw/metselstenen", "Partij oude straatstenen", "", True)])
 def test_buiten_de_categorie(pad, titel, tekst, melden):
     assert kw.beoordeel(adv(titel, tekst, pad), CFG, nieuwe_status(), None, {})[0] == melden
+
+
+def test_onbekend_materiaal_komt_stil_binnen(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_TOKEN", "x")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "-5")
+    monkeypatch.setattr(kw.time, "sleep", lambda s: None)
+    verstuurd = []
+    monkeypatch.setattr(kw, "telegram", lambda methode, **v: verstuurd.append((v["disable_notification"], "Materiaal niet vermeld" in v["text"])))
+    site = {"naam": "Marktplaats", "basis": "", "prefix": "", "zoekopdrachten": [None]}
+    monkeypatch.setattr(kw, "haal_advertenties", lambda *a: ({"m1": adv("Gratis klinkers", nr="m1"), "m2": adv("Oude waaltjes", nr="m2")}, 0))
+    kw.controle_site(CFG, site, {**nieuwe_status(), "sites_geleerd": ["Marktplaats|categorie"]}, False)
+    assert sorted(verstuurd, reverse=True) == [(True, True), (False, False)]

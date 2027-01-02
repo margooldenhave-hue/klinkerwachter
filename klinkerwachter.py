@@ -365,12 +365,13 @@ def telegram(methode, wachten=30, **velden):
     return antwoord["result"]
 
 
-def stuur_telegram(tekst_html, chat=None, knoppen=None):
+def stuur_telegram(tekst_html, chat=None, knoppen=None, stil=False):
     token = os.environ.get("TELEGRAM_TOKEN", "").strip()
     chat = (chat or os.environ.get("TELEGRAM_CHAT_ID", "")).strip()
     if not token or not chat:
         raise RuntimeError("TELEGRAM_TOKEN of TELEGRAM_CHAT_ID ontbreekt")
-    velden = {"chat_id": chat, "text": tekst_html, "parse_mode": "HTML", "disable_web_page_preview": False}
+    velden = {"chat_id": chat, "text": tekst_html, "parse_mode": "HTML", "disable_web_page_preview": False,
+              "disable_notification": stil}
     if knoppen:
         velden["reply_markup"] = knoppen
     telegram("sendMessage", **velden)
@@ -741,6 +742,7 @@ def controle(cfg, status, droogtest, ronde=1, ai=None, opslag=None):
 
 
 _wacht_op_versturen = {}
+ONBEKEND = "Materiaal niet vermeld, bekijk de foto"   # deze meldingen komen zonder geluid binnen
 
 
 def afdruk(adv):
@@ -768,7 +770,10 @@ def lees_hele_advertentie(adv):
         time.sleep(random.uniform(0.8, 1.6))
     except Exception as e:
         log(f"  Hele advertentie ophalen mislukt: {type(e).__name__}")
-    return len(adv["description"]) > len(kort) + 10
+    langer = len(adv["description"]) > len(kort) + 10
+    if langer:
+        log(f"  hele tekst gelezen: {len(kort)} -> {len(adv['description'])} tekens")
+    return langer
 
 
 def beoordeel(adv, cfg, status, ai, opslag):
@@ -842,6 +847,8 @@ def beoordeel(adv, cfg, status, ai, opslag):
     veel = len(status["verkopers"].get(verkoper(adv)[0], {})) >= 10
     if not label and (veel or beoordeling.WINKEL.search(tekst(adv))):
         label = "Mogelijk een handelaar"
+    elif not label and not beoordeling.materiaal_bekend(adv):
+        label = ONBEKEND
     if cfg.get("sla_nieuw_over") and "nieuw" in " ".join(
             str(a.get("value", "")) for a in (adv.get("attributes") or []) + (adv.get("extendedAttributes") or [])
             if str(a.get("key", "")).lower() in ("condition", "conditie")).lower().split():
@@ -894,7 +901,7 @@ def controle_site(cfg, site, status, droogtest, ai=None, opslag=None):
         else:
             try:
                 stuur_telegram(bericht(adv, oordeel, label),
-                               knoppen=feedback.knoppen(sleutel) if opslag is not None else None)
+                               knoppen=feedback.knoppen(sleutel) if opslag is not None else None, stil=label == ONBEKEND)
                 verstuurd += 1
                 status["gemeld"][sleutel] = nu_ts()
                 if code:
